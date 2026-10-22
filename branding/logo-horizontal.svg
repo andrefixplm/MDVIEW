@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="512" viewBox="0 0 900 512" role="img" aria-label="MDVIEW - Visualizador Markdown">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4493f8"/>
+      <stop offset="1" stop-color="#8250df"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#brand)"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 82 350 V 162 H 142 L 216 260 L 292 162 H 352 V 350" stroke-width="48"/>
+    <path d="M 425 186 V 316" stroke-width="30"/>
+  </g>
+  <path d="M 382 279 L 425 330 L 468 279 Z" fill="#ffffff"/>
+  <text x="564" y="306" fill="#0d1117" font-family="Segoe UI, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="2">MDVIEW</text>
+</svg>

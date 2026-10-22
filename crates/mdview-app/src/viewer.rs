@@ -7,7 +7,7 @@ use mdview_core::{escape_html, render_body, render_page, Assets};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use tao::dpi::LogicalSize;
 use tao::event_loop::EventLoopWindowTarget;
-use tao::window::{Window, WindowBuilder, WindowId};
+use tao::window::{Icon, Window, WindowBuilder, WindowId};
 use wry::{WebView, WebViewBuilder};
 
 use crate::UserEvent;
@@ -47,6 +47,7 @@ impl Viewer {
             .unwrap_or_else(|| "MDVIEW".to_string());
         let window = WindowBuilder::new()
             .with_title(title)
+            .with_window_icon(window_icon())
             .with_inner_size(LogicalSize::new(1020.0, 760.0))
             .with_min_inner_size(LogicalSize::new(420.0, 320.0))
             .build(target)
@@ -141,6 +142,12 @@ impl Viewer {
             self._watcher = Some(watcher);
         }
     }
+}
+
+/// Ícone da janela (barra de tarefas e Alt+Tab): RGBA 64x64 gerado em `assets/icon` e embutido.
+fn window_icon() -> Option<Icon> {
+    let rgba = include_bytes!("../../../assets/icon/window-64.rgba").to_vec();
+    Icon::from_rgba(rgba, 64, 64).ok()
 }
 
 fn welcome_or_empty() -> String {
