@@ -1,2 +1,5 @@
 /target/
 *.log
+/dist/
+/installer/redist/
+/installer/Output/
