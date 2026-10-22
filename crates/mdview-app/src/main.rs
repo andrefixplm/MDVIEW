@@ -3,6 +3,7 @@
 //! Uso:
 //!   mdview [arquivo.md ...]     abre arquivos (cada um em uma janela)
 //!   mdview --register           associa .md/.markdown ao MDVIEW (usuário atual)
+//!   mdview --register --no-default  igual, mas sem tomar o app padrão de .md
 //!   mdview --unregister         remove a integração do Explorer
 
 mod instance;
@@ -35,7 +36,10 @@ pub enum UserEvent {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--register") => return report(registry::register(&current_exe()), "Integração registrada."),
+        Some("--register") => {
+            let set_default = !args.iter().any(|a| a == "--no-default");
+            return report(registry::register(&current_exe(), set_default), "Integração registrada.");
+        }
         Some("--unregister") => return report(registry::unregister(), "Integração removida."),
         _ => {}
     }

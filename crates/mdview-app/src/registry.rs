@@ -56,13 +56,16 @@ fn check(ok: bool, what: String) -> io::Result<()> {
     }
 }
 
-pub fn register(exe: &Path) -> io::Result<()> {
+/// Registra o MDVIEW. `set_default = false` (`--register --no-default`) não mexe no app padrão
+/// de `.md`/`.markdown`: o verbo "Abrir com MDVIEW" e a entrada em "Abrir com" continuam disponíveis.
+pub fn register(exe: &Path, set_default: bool) -> io::Result<()> {
     let exe = exe.to_string_lossy();
     let command = format!("\"{exe}\" \"%1\"");
 
     // ProgID próprio do MDVIEW.
     reg_set(&classes(PROGID), None, "Documento Markdown (MDVIEW)")?;
-    reg_set(&classes(&format!(r"{PROGID}\DefaultIcon")), None, &format!("{exe},0"))?;
+    // Ícone de documento: recurso de ID 2 embutido pelo build.rs (`-2` = por ID, não por índice).
+    reg_set(&classes(&format!(r"{PROGID}\DefaultIcon")), None, &format!("{exe},-2"))?;
     reg_set(&classes(&format!(r"{PROGID}\shell\open")), None, "Abrir com MDVIEW")?;
     reg_set(&classes(&format!(r"{PROGID}\shell\open\command")), None, &command)?;
 
@@ -71,7 +74,9 @@ pub fn register(exe: &Path) -> io::Result<()> {
     reg_set(&classes(&format!(r"{app}\shell\open\command")), None, &command)?;
     for ext in EXTENSIONS {
         reg_set(&classes(&format!(r"{app}\SupportedTypes")), Some(ext), "")?;
-        reg_set(&classes(ext), None, PROGID)?;
+        if set_default {
+            reg_set(&classes(ext), None, PROGID)?;
+        }
     }
     // Atalho de contexto explícito: "Abrir com MDVIEW" também quando outro app é o padrão.
     for ext in EXTENSIONS {

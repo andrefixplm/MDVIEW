@@ -15,11 +15,14 @@ visualização).
 - Navegação entre arquivos `.md` relativos, com histórico.
 - Imagens locais referenciadas pelo documento.
 - Integração HKCU com o Explorer e instância única.
+- Instalador Windows x64 por usuário (sem administrador), com desinstalador.
+- Identidade visual própria (M↓, gradiente azul→violeta) nos ícones do app, do `.md` e da janela.
 
 **Fora (por enquanto):**
 - Edição de Markdown (o app só visualiza).
 - Sincronização, nuvem, plugins.
-- Instalador: o executável é portátil; a integração é feita pelo próprio app.
+- Instalador para todos os usuários (HKLM) e build ARM64.
+- Assinatura de código.
 - Abas e drag & drop (planejados, não entraram na v1).
 
 ## Decisões de arquitetura
@@ -27,6 +30,9 @@ visualização).
 | Decisão | Motivo |
 |---|---|
 | **Rust** | Binário pequeno, abertura rápida, bom suporte a Windows (`windows-rs`). Go foi descartado por COM mais trabalhoso e por não estar instalado. |
+| **Inno Setup, por usuário** | Instala em `%LOCALAPPDATA%\Programs\MDVIEW` e usa HKCU, como o próprio app já faz. Sem administrador, sem HKLM e sem mudar o código de registro para outro escopo. Atualização no lugar via `AppId` fixo e `CloseApplications`. |
+| **WebView2 Bootstrapper** | O instalador verifica o WebView2 e, se faltar, roda o bootstrapper Evergreen embutido. Não embutimos o runtime inteiro para manter o instalador pequeno. |
+| **Ícones gerados por script** | `branding/generate.py` só usa Pillow e é reproduzível. Ícones em `assets/icon`, incluindo `window-64.rgba` embutido com `include_bytes!`. |
 | **wry + tao** (WebView2 direto) | Renderização HTML/CSS usando o WebView2 já presente no Windows. Sem Tauri: o app não precisa de seu framework de empacotamento e de atualização, que não são necessários para um visualizador simples. |
 | **comrak** para Markdown | Implementação de GFM com extensões e saída HTML segura por padrão. |
 | **syntect com classes CSS** | Permite trocar claro/escuro só com CSS, sem reprocessar o código. |
