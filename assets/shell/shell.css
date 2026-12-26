@@ -812,6 +812,8 @@ body.shell .findbar { top: calc(var(--chrome-h) + 12px); right: var(--space-4); 
   transition: opacity 180ms ease;
 }
 .splash.leaving { opacity: 0; pointer-events: none; }
+/* Sem a barra de rolagem da tela de trás por cima da splash. */
+html:has(.splash:not([hidden])) { overflow: hidden; }
 .splash-logo { display: block; width: 120px; height: 120px; animation: splash-in 420ms ease-out both; }
 .splash-name {
   margin: 0;

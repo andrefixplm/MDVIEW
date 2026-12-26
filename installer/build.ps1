@@ -29,6 +29,9 @@ try {
         $appVersion = [string]$appPackages[0].version
 
         if (-not $SkipCargo) {
+            # Não embutir o caminho do usuário (registro do cargo) nas mensagens de pânico do binário.
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+            $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$(Join-Path $cargoHome 'registry')=cargo"
             & cargo build --release -p mdview-app
             if ($LASTEXITCODE -ne 0) {
                 throw "cargo build falhou com código $LASTEXITCODE."

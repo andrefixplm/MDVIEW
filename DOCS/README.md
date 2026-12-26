@@ -1,4 +1,4 @@
-# MDVIEW
+# MDView by Andreunix
 
 Visualizador rápido de arquivos Markdown para Windows, standalone e integrado ao
 Explorer. Escrito em Rust, usa WebView2 (já presente no Windows 10/11) para a
@@ -15,9 +15,7 @@ renderização.
 ## Compilar e executar
 
 ```powershell
-cd D:\W\DEV\GENERAL_TOOLS\MDVIEW
-
-cargo test -p mdview-core                 # testes do renderizador
+cargo test --workspace                    # todos os testes
 cargo run -p mdview-app -- tests\fixtures\amostra.md
 cargo build --release -p mdview-app       # executável em target\release\mdview.exe
 pwsh installer\build.ps1                  # instalador em dist\MDVIEW-Setup-<versão>-x64.exe
@@ -35,7 +33,7 @@ Na tela de tarefas, "Associar .md" define o MDVIEW como padrão; a alternativa
 Instalação silenciosa:
 
 ```powershell
-MDVIEW-Setup-0.1.0-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+MDVIEW-Setup-0.2.0-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 O executável não é assinado: o SmartScreen pode avisar na primeira execução.
@@ -43,7 +41,7 @@ O executável não é assinado: o SmartScreen pode avisar na primeira execução
 ## Uso
 
 ```powershell
-mdview arquivo.md ...        # abre cada arquivo em uma janela
+mdview arquivo.md ...        # abre cada arquivo em uma aba
 mdview                       # tela inicial (Ctrl+O para abrir)
 mdview --register            # associa .md/.markdown ao MDVIEW (usuário atual)
 mdview --register --no-default  # igual, mas sem tomar o app padrão de .md
@@ -66,17 +64,26 @@ ficar ao lado do `mdview.exe`.
 > preview não abre até desligar o Smart App Control ou assinar a DLL. Detalhes em
 > [`PREVIEW_HANDLER.md`](PREVIEW_HANDLER.md).
 
+### Recursos
+
+Abas, arrastar e soltar, favoritos e recentes, árvore de arquivos, índice
+recolhível, busca na pasta, exportar HTML, imprimir/PDF, diagramas Mermaid e
+fórmulas KaTeX (offline) e modo apresentação (slides separados por `---` ou H1/H2).
+
 ### Atalhos
 
 | Atalho | Ação |
 |---|---|
-| Ctrl+F | Localizar no documento |
-| Enter / Shift+Enter | Próximo / anterior resultado |
-| Esc | Fechar a busca |
 | Ctrl+O | Abrir arquivo |
-| Ctrl+T | Nova janela |
-| Ctrl+W | Fechar janela |
-| Alt+← / Alt+→ | Voltar / avançar na navegação entre arquivos |
+| Ctrl+T / Ctrl+W | Aba nova / fechar aba |
+| Ctrl+Tab / Ctrl+Shift+Tab | Trocar de aba |
+| Ctrl+D | Favoritar |
+| Ctrl+F | Localizar no documento (Enter / Shift+Enter, Esc) |
+| Ctrl+Shift+F | Buscar na pasta |
+| Ctrl+B / Ctrl+\ | Mostrar ou ocultar arquivos / índice |
+| Ctrl+E / Ctrl+P | Exportar HTML / imprimir ou PDF |
+| F5 | Apresentação |
+| Alt+← / Alt+→ | Voltar / avançar |
 
 Links para outros `.md` (relativos) abrem no próprio app. Links `http(s)` e
 `mailto:` abrem no navegador padrão.
@@ -91,8 +98,13 @@ MDVIEW/
       src/lib.rs
     mdview-app/               executável `mdview`
       build.rs                embute ícones e metadados no .exe (Windows)
-      src/main.rs             event loop, IPC da página, comandos de linha
-      src/viewer.rs           janelas, histórico e live reload
+      src/main.rs             event loop e comandos de linha
+      src/app.rs              janela única, IPC, abas e live reload
+      src/state.rs            abas, histórico, recentes, favoritos, preferências
+      src/store.rs            gravação do estado.json
+      src/files.rs            árvore de arquivos e busca na pasta
+      src/export.rs           exportação em HTML
+      src/paths.rs            tratamento de caminhos
       src/protocol.rs         serve imagens locais (só extensões de imagem)
       src/instance.rs         instância única por TCP em 127.0.0.1:47832
       src/registry.rs         integração com o Explorer (HKCU)
@@ -102,10 +114,14 @@ MDVIEW/
   assets/
     app.css                   tema claro/escuro e estilos do documento
     app.js                    índice, busca, links, atalhos
+    shell/                    casca da janela (abas, barra, tela inicial), fontes e logo
+    vendor/                   Mermaid e KaTeX (MIT)
     icon/                     ícones do app, do .md e ícone da janela (gerados)
   branding/                   marca, guia (BRAND.md) e generate.py (só Pillow)
   installer/                  mdview.iss (Inno Setup), build.ps1, imagens do assistente
   tools/
+    prova-visual.mjs          prova em janela real via CDP
+    prova-arraste.ps1         prova de arrastar e soltar
     sign-preview-dll.ps1      assina a DLL do preview handler (administrador)
   tests/fixtures/             arquivos de exemplo para teste manual
   DOCS/                       esta documentação
@@ -117,8 +133,8 @@ o app não depende de arquivos externos em tempo de execução.
 ## Testes
 
 ```powershell
-cargo test -p mdview-core
+cargo test --workspace
 ```
 
-Os testes do app ainda não existem; a verificação de janela, Explorer e
-instância única é manual (ver `STATUS.md`).
+A verificação de janela usa `tools/prova-visual.mjs`; Explorer e instalador são
+conferidos à mão (ver `STATUS.md`).

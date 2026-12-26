@@ -1,6 +1,6 @@
 ﻿; MDVIEW: instalador por usuário para Windows x64.
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 
 #ifndef OutputBaseFilename
@@ -15,9 +15,9 @@
 [Setup]
 ; Não mudar: permite atualização no lugar.
 AppId={{7E5A1BD1-7A0E-4F69-9A2C-1B753C71D2F4}
-AppName=MDVIEW
+AppName=MDView by Andreunix
 AppVersion={#AppVersion}
-AppPublisher=MDVIEW
+AppPublisher=Andreunix
 DefaultDirName={localappdata}\Programs\MDVIEW
 DefaultGroupName=MDVIEW
 DisableProgramGroupPage=no
