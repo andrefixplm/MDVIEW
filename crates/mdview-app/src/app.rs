@@ -8,22 +8,31 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use mdview_core::{escape_html, render_body, Assets};
+use notify::event::{EventKind, ModifyKind, RemoveKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Icon, Window, WindowBuilder};
-use wry::{NewWindowResponse, WebView, WebViewBuilder};
+use wry::{DragDropEvent, NewWindowResponse, WebView, WebViewBuilder};
 
-use crate::paths::{clean, is_markdown_file, resolve_link};
+use crate::files::{self, Tree};
+use crate::paths::{clean, is_markdown_file, is_markdown_name, resolve_link};
 use crate::state::{Tab, Tabs};
 use crate::store::{data_dir, Session, Store};
 use crate::UserEvent;
 
 const TITLE: &str = "MDView by Andreunix";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Espera sem novos avisos de pasta antes de rescanear (uma cópia em lote vira uma varredura).
+const TREE_DEBOUNCE: Duration = Duration::from_millis(400);
+/// Aviso quando algo solto na janela não é Markdown nem pasta.
+const IGNORED_DROP_MSG: &str = "Só arquivos .md, .markdown ou pastas";
 
 /// Origem da casca e das imagens locais (protocolo interno).
 #[cfg(windows)]
@@ -41,6 +50,18 @@ pub struct App {
     watcher: Option<RecommendedWatcher>,
     /// Pastas observadas: a pasta de cada arquivo aberto.
     watched: HashSet<PathBuf>,
+    /// Raiz da árvore: pasta escolhida pelo usuário ou pasta do arquivo ativo.
+    tree_root: Option<PathBuf>,
+    /// Arquivo ativo já considerado para `tree_root` (a raiz só muda quando a aba ativa muda).
+    tree_seen: Option<PathBuf>,
+    /// Varredura da raiz em cache; `None` com a árvore fechada ou sem raiz.
+    tree: Option<Tree>,
+    /// Observador recursivo da raiz; existe só enquanto a árvore está aberta.
+    tree_watcher: Option<RecommendedWatcher>,
+    /// Raiz que o observador de árvore acompanha agora.
+    tree_watched: Option<PathBuf>,
+    /// Há um aviso de árvore agendado e ainda não processado (evita avisos em rajada).
+    tree_pending: Arc<AtomicBool>,
 }
 
 impl App {
@@ -59,6 +80,7 @@ impl App {
             .map_err(|e| e.to_string())?;
 
         let ipc_proxy = proxy.clone();
+        let drag_proxy = proxy.clone();
         let webview = WebViewBuilder::new()
             .with_url(format!("{APP_ORIGIN}/_app/index.html"))
             .with_custom_protocol("mdview".into(), |_id, req| crate::protocol::handle(req))
@@ -66,6 +88,23 @@ impl App {
             .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
+            })
+            .with_drag_drop_handler(move |event| {
+                match event {
+                    DragDropEvent::Enter { .. } => {
+                        let _ = drag_proxy.send_event(UserEvent::DragState(true));
+                    }
+                    DragDropEvent::Leave => {
+                        let _ = drag_proxy.send_event(UserEvent::DragState(false));
+                    }
+                    DragDropEvent::Drop { paths, .. } => {
+                        let _ = drag_proxy.send_event(UserEvent::DragState(false));
+                        let _ = drag_proxy.send_event(UserEvent::Dropped(paths));
+                    }
+                    _ => {}
+                }
+                // Bloqueia o arrasto padrão do navegador (no Windows o retorno é ignorado).
+                true
             })
             .build(&window)
             .map_err(|e| e.to_string())?;
@@ -81,6 +120,12 @@ impl App {
             proxy,
             watcher: None,
             watched: HashSet::new(),
+            tree_root: None,
+            tree_seen: None,
+            tree: None,
+            tree_watcher: None,
+            tree_watched: None,
+            tree_pending: Arc::new(AtomicBool::new(false)),
         };
         if args.is_empty() {
             app.restore_session();
@@ -91,16 +136,70 @@ impl App {
             app.tabs.new_tab();
         }
         app.sync_watch();
+        app.sync_tree(false);
+        app.persist();
         Ok(app)
     }
 
-    /// Segunda instância: entrega os arquivos como abas e traz a janela para frente.
+    /// Segunda instância: entrega os arquivos como abas (e a pasta como raiz da árvore) e
+    /// traz a janela para frente.
     pub fn open_external(&mut self, paths: &[PathBuf]) {
         self.window.set_minimized(false);
         self.window.set_focus();
-        if self.open_paths(paths) {
+        let (opened, folder_set) = self.open_paths(paths);
+        if opened {
             self.apply_tabs(None);
+        } else if folder_set {
+            self.apply_meta();
         }
+    }
+
+    /// Itens soltos na janela. Pasta vira a raiz da árvore (a primeira, se houver várias);
+    /// arquivos Markdown abrem como abas; o resto é ignorado com aviso.
+    pub fn dropped(&mut self, paths: &[PathBuf]) {
+        let mut folder: Option<PathBuf> = None;
+        let mut markdown: Vec<PathBuf> = Vec::new();
+        let mut ignored = false;
+        for path in paths.iter().map(|p| clean(p)) {
+            if path.is_dir() {
+                if folder.is_none() {
+                    folder = Some(path);
+                }
+            } else if is_markdown_file(&path) {
+                markdown.push(path);
+            } else {
+                ignored = true;
+            }
+        }
+        let opened = !markdown.is_empty();
+        for file in markdown {
+            self.open_file(file, false);
+        }
+        // A pasta por último: a raiz escolhida pelo usuário vence sobre o arquivo solto junto.
+        let folder_set = folder.is_some();
+        if let Some(folder) = folder {
+            self.open_folder(folder);
+        }
+        if opened {
+            self.apply_tabs(None);
+        } else if folder_set {
+            self.apply_meta();
+        }
+        if ignored {
+            self.toast(IGNORED_DROP_MSG);
+        }
+    }
+
+    /// Arrasto sobre a janela: a página mostra ou esconde a área de soltar.
+    pub fn drag_state(&self, over: bool) {
+        self.call("dragState", &json!(over));
+    }
+
+    /// Aviso do observador da árvore (já agrupado em uma varredura): rescaneia a raiz.
+    pub fn tree_changed(&mut self) {
+        self.tree_pending.store(false, Ordering::SeqCst);
+        self.sync_tree(true);
+        self.emit_state();
     }
 
     /// Arquivo mudou em disco: se é o da aba ativa, recarrega o corpo mantendo a rolagem.
@@ -180,6 +279,7 @@ impl App {
             }
             "openPath" => self.cmd_open_path(msg),
             "openDialog" => self.open_dialog(),
+            "openFolderDialog" => self.open_folder_dialog(),
             "toggleFavorite" => self.toggle_favorite(msg),
             "clearRecents" => {
                 self.store.clear_recents();
@@ -191,7 +291,7 @@ impl App {
                     self.apply_meta();
                 }
             }
-            // Árvore, busca e exportação entram nas fases 3 a 5 do plano.
+            // Busca e exportação entram nas fases 4 e 5 do plano.
             _ => {}
         }
         false
@@ -229,6 +329,23 @@ impl App {
         self.apply_tabs(None);
     }
 
+    /// Diálogo de pasta: a pasta escolhida vira a raiz da árvore, que abre.
+    fn open_folder_dialog(&mut self) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        self.open_folder(clean(&folder));
+        self.apply_meta();
+    }
+
+    /// Pasta escolhida (argumento, arrastar ou diálogo): vira a raiz e abre a árvore. A raiz
+    /// fica até a aba ativa passar a ser um arquivo fora dela.
+    fn open_folder(&mut self, folder: PathBuf) {
+        self.tree_root = Some(folder);
+        self.tree_seen = self.active_path().map(Path::to_path_buf);
+        self.store.set_pref("treeOpen", &json!(true));
+    }
+
     /// Favorita (ou desfavorita) o arquivo dado; sem caminho, o da aba ativa.
     fn toggle_favorite(&mut self, msg: &Value) {
         let path = match msg["path"].as_str() {
@@ -257,15 +374,27 @@ impl App {
         self.tabs.open(path, new_tab);
     }
 
-    /// Abre os arquivos existentes dados (argumentos da linha de comando ou de outra
-    /// instância). Pastas e caminhos inexistentes são ignorados. Retorna se abriu algum.
-    fn open_paths(&mut self, paths: &[PathBuf]) -> bool {
+    /// Abre os caminhos dados (argumentos da linha de comando ou de outra instância): arquivos
+    /// existentes em abas e, por último, a primeira pasta vira a raiz da árvore. Caminhos
+    /// inexistentes são ignorados. Retorna `(abriu arquivos, definiu pasta)`.
+    fn open_paths(&mut self, paths: &[PathBuf]) -> (bool, bool) {
         let mut opened = false;
-        for path in paths.iter().map(|p| clean(p)).filter(|p| p.is_file()) {
-            self.open_file(path, false);
-            opened = true;
+        let mut folder: Option<PathBuf> = None;
+        for path in paths.iter().map(|p| clean(p)) {
+            if path.is_dir() {
+                if folder.is_none() {
+                    folder = Some(path);
+                }
+            } else if path.is_file() {
+                self.open_file(path, false);
+                opened = true;
+            }
         }
-        opened
+        let folder_set = folder.is_some();
+        if let Some(folder) = folder {
+            self.open_folder(folder);
+        }
+        (opened, folder_set)
     }
 
     /// Reabre as abas da última sessão, só com arquivos que ainda existem.
@@ -289,6 +418,7 @@ impl App {
     /// Depois de mexer nas abas: grava, ajusta a observação, título, e manda estado e documento ativo.
     fn apply_tabs(&mut self, jump: Option<Value>) {
         self.sync_watch();
+        self.sync_tree(false);
         self.persist();
         self.window.set_title(&window_title(self.active_path()));
         self.emit_state();
@@ -297,10 +427,82 @@ impl App {
         }
     }
 
-    /// Depois de mexer só em recentes, favoritos ou preferências: grava e manda o estado.
+    /// Depois de mexer só em recentes, favoritos, árvore ou preferências: grava e manda o estado.
     fn apply_meta(&mut self) {
+        self.sync_tree(false);
         self.persist();
         self.emit_state();
+    }
+
+    /// Raiz da árvore segue a aba ativa quando ela muda (regra de `files::next_root`).
+    fn sync_tree_root(&mut self) {
+        let active = self.active_path().map(Path::to_path_buf);
+        if active == self.tree_seen {
+            return;
+        }
+        self.tree_root = files::next_root(self.tree_root.as_deref(), active.as_deref());
+        self.tree_seen = active;
+    }
+
+    /// Mantém raiz, varredura em cache e observador da árvore de acordo com o estado.
+    /// Com a árvore fechada (ou sem raiz) nada é varrido nem observado. `force` refaz a
+    /// varredura mesmo sem mudança de raiz (aviso de Markdown criado, removido ou renomeado).
+    fn sync_tree(&mut self, force: bool) {
+        self.sync_tree_root();
+        let root = if self.store.prefs.tree_open { self.tree_root.clone() } else { None };
+        self.sync_tree_watch(root.clone());
+        self.tree = match root {
+            None => None,
+            Some(root) => match self.tree.take() {
+                Some(tree) if !force && tree.root == root => Some(tree),
+                _ => Some(files::scan(&root)),
+            },
+        };
+    }
+
+    /// Observa a raiz da árvore de forma recursiva, só enquanto a árvore está aberta.
+    fn sync_tree_watch(&mut self, wanted: Option<PathBuf>) {
+        if wanted == self.tree_watched {
+            return;
+        }
+        if let Some(old) = self.tree_watched.take() {
+            if let Some(watcher) = self.tree_watcher.as_mut() {
+                let _ = watcher.unwatch(&old);
+            }
+        }
+        let Some(root) = wanted else {
+            return;
+        };
+        if self.tree_watcher.is_none() {
+            self.tree_watcher = self.make_tree_watcher();
+        }
+        if let Some(watcher) = self.tree_watcher.as_mut() {
+            if let Err(e) = watcher.watch(&root, RecursiveMode::Recursive) {
+                eprintln!("mdview: não foi possível observar a pasta da árvore: {e}");
+            }
+        }
+        self.tree_watched = Some(root);
+    }
+
+    /// Observador da árvore. Só agenda um aviso para criação, remoção ou renomeação de
+    /// Markdown (ou de pasta); edição de conteúdo não rescaneia. Estouro do buffer também avisa.
+    fn make_tree_watcher(&self) -> Option<RecommendedWatcher> {
+        let proxy = self.proxy.clone();
+        let pending = Arc::clone(&self.tree_pending);
+        notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else {
+                return;
+            };
+            if event.need_rescan() || changes_tree_list(&event) {
+                schedule_tree_scan(&proxy, &pending);
+            }
+        })
+        .ok()
+    }
+
+    /// Árvore para `onState.tree`: `null` com a árvore fechada ou sem raiz.
+    fn tree_json(&self) -> Value {
+        self.tree.as_ref().map_or(Value::Null, Tree::to_json)
     }
 
     /// Grava `estado.json`: arquivos das abas, com a aba ativa.
@@ -378,8 +580,7 @@ impl App {
             "canForward": self.tabs.can_forward(),
             "recents": self.store.recents.iter().map(|p| entry(p)).collect::<Vec<Value>>(),
             "favorites": self.store.favorites.iter().map(|p| entry(p)).collect::<Vec<Value>>(),
-            // A árvore de arquivos entra na fase 3 do plano.
-            "tree": null,
+            "tree": self.tree_json(),
         });
         self.call("onState", &state);
     }
@@ -408,6 +609,34 @@ impl App {
     fn call(&self, func: &str, arg: &Value) {
         let _ = self.webview.evaluate_script(&format!("window.mdviewShell.{func}({arg})"));
     }
+}
+
+/// Criação, remoção ou renomeação que pode mudar a lista de Markdown da árvore.
+fn changes_tree_list(event: &notify::Event) -> bool {
+    match event.kind {
+        EventKind::Create(_) => event.paths.iter().any(|p| is_markdown_name(p)),
+        EventKind::Remove(RemoveKind::Folder) => true,
+        EventKind::Remove(_) => event.paths.iter().any(|p| is_markdown_name(p)),
+        // Renomeação de Markdown, ou de pasta (caminho sem extensão).
+        EventKind::Modify(ModifyKind::Name(_)) => event
+            .paths
+            .iter()
+            .any(|p| is_markdown_name(p) || p.extension().is_none()),
+        _ => false,
+    }
+}
+
+/// Agenda um aviso de árvore depois de `TREE_DEBOUNCE`. Enquanto um aviso já está agendado,
+/// os novos eventos não criam outro: uma rajada vira uma varredura só.
+fn schedule_tree_scan(proxy: &EventLoopProxy<UserEvent>, pending: &AtomicBool) {
+    if pending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let proxy = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(TREE_DEBOUNCE);
+        let _ = proxy.send_event(UserEvent::TreeChanged);
+    });
 }
 
 /// Título da janela: `<arquivo> — MDView by Andreunix`, ou só o nome do app na tela inicial.
@@ -510,6 +739,34 @@ mod tests {
         let value = entry(Path::new("nao-existe/notas.md"));
         assert_eq!(value["name"], "notas.md");
         assert_eq!(value["exists"], false);
+    }
+
+    fn event_at(kind: EventKind, path_str: &str) -> notify::Event {
+        notify::Event::new(kind).add_path(PathBuf::from(path_str))
+    }
+
+    #[test]
+    fn tree_watch_reacts_to_markdown_or_folder_list_changes() {
+        use notify::event::{CreateKind, RenameMode};
+        assert!(changes_tree_list(&event_at(EventKind::Create(CreateKind::File), "C:/docs/nova.md")));
+        assert!(changes_tree_list(&event_at(EventKind::Remove(RemoveKind::File), "C:/docs/velha.markdown")));
+        assert!(changes_tree_list(&event_at(EventKind::Modify(ModifyKind::Name(RenameMode::To)), "C:/docs/x.md")));
+        assert!(changes_tree_list(&event_at(EventKind::Remove(RemoveKind::Folder), "C:/docs/pasta")));
+        assert!(changes_tree_list(&event_at(
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+            "C:/docs/pasta-nova"
+        )));
+    }
+
+    #[test]
+    fn tree_watch_ignores_content_edits_and_other_files() {
+        use notify::event::{CreateKind, DataChange};
+        assert!(!changes_tree_list(&event_at(
+            EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+            "C:/docs/nota.md"
+        )));
+        assert!(!changes_tree_list(&event_at(EventKind::Create(CreateKind::File), "C:/docs/imagem.png")));
+        assert!(!changes_tree_list(&event_at(EventKind::Remove(RemoveKind::File), "C:/docs/obj.o")));
     }
 
     #[test]

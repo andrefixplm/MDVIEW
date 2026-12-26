@@ -1,7 +1,8 @@
 //! MDView by Andreunix — visualizador rápido de Markdown para Windows.
 //!
 //! Uso:
-//!   mdview [arquivo.md ...]     abre arquivos em abas (sem argumentos, restaura a sessão)
+//!   mdview [arquivo.md|pasta ...]  abre arquivos em abas; pasta vira a raiz da árvore
+//!                                (sem argumentos, restaura a sessão)
 //!   mdview --register           associa .md/.markdown ao MDVIEW (usuário atual)
 //!   mdview --register --no-default  igual, mas sem tomar o app padrão de .md
 //!   mdview --unregister         remove a integração do Explorer
@@ -9,6 +10,7 @@
 //!   mdview --unregister-preview remove o preview handler
 
 mod app;
+mod files;
 mod instance;
 mod paths;
 mod protocol;
@@ -32,6 +34,12 @@ pub enum UserEvent {
     Ipc(String),
     /// Arquivo (ou irmão na mesma pasta) mudou em disco.
     Changed(PathBuf),
+    /// Itens soltos na janela (arquivos e pastas).
+    Dropped(Vec<PathBuf>),
+    /// Arrasto entrou (`true`) ou saiu da janela (`false`).
+    DragState(bool),
+    /// Algum arquivo Markdown da pasta da árvore foi criado, removido ou renomeado.
+    TreeChanged,
 }
 
 fn main() {
@@ -95,6 +103,9 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::Changed(path)) => app.file_changed(&path),
+            Event::UserEvent(UserEvent::Dropped(paths)) => app.dropped(&paths),
+            Event::UserEvent(UserEvent::DragState(over)) => app.drag_state(over),
+            Event::UserEvent(UserEvent::TreeChanged) => app.tree_changed(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *control_flow = ControlFlow::Exit;
             }

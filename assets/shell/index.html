@@ -25,6 +25,25 @@
   <button type="button" class="tb-btn" id="btn-forward" disabled data-i18n-title="forwardTitle" data-i18n-aria="forwardTitle" title="Avançar (Alt+→)" aria-label="Avançar (Alt+→)">
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
   </button>
+  <button type="button" class="tb-btn" id="btn-fav" aria-pressed="false" disabled title="Favoritar arquivo (Ctrl+D)" aria-label="Favoritar arquivo (Ctrl+D)">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8-4.3-4.1 5.9-.9z"/></svg>
+  </button>
+  <div class="menu-wrap" id="recent-wrap">
+    <button type="button" class="tb-btn" id="btn-recent" aria-haspopup="menu" aria-expanded="false" aria-controls="recent-menu" data-i18n-title="menuRecents" data-i18n-aria="menuRecents" title="Recentes e favoritos" aria-label="Recentes e favoritos">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span class="lbl" data-i18n="recentsTitle">Recentes</span>
+      <svg class="caret" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div class="menu" id="recent-menu" role="menu" aria-labelledby="btn-recent" hidden></div>
+  </div>
+  <button type="button" class="tb-btn" id="btn-tree" data-i18n-title="filesTitle" data-i18n-aria="filesTitle" title="Mostrar ou ocultar arquivos (Ctrl+B)" aria-label="Mostrar ou ocultar arquivos (Ctrl+B)" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    <span class="lbl" data-i18n="filesLabel">Arquivos</span>
+  </button>
+  <button type="button" class="tb-btn" id="btn-toc" disabled aria-pressed="false" data-i18n-title="tocTitle" data-i18n-aria="tocTitle" title="Mostrar ou ocultar índice (Ctrl+\)" aria-label="Mostrar ou ocultar índice (Ctrl+\)">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
+    <span class="lbl" data-i18n="tocLabel">Índice</span>
+  </button>
   <button type="button" class="tb-btn" id="btn-theme" data-i18n-title="themeTitle" title="Trocar tema (Andreunix, claro, escuro)" aria-label="Tema: Andreunix">
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
     <span class="lbl" id="theme-label">Tema: Andreunix</span>
@@ -34,16 +53,33 @@
     <span class="lbl" data-i18n="help">Sobre</span>
   </button>
   <span class="tb-spacer" aria-hidden="true"></span>
-  <button type="button" class="tb-btn coffee" id="btn-coffee" data-external="https://www.buymeacoffee.com/andrefixplm" data-i18n-title="coffeeTitle" title="Apoiar o projeto (abre no navegador)">
+  <button type="button" class="tb-btn coffee" id="btn-coffee" data-external="https://www.buymeacoffee.com/andrefixplm" data-i18n-title="coffeeTitle" title="Apoiar o projeto (abre no navegador)" data-i18n-aria="coffee" aria-label="Buy Me a Coffee">
     <span aria-hidden="true">☕</span>
-    <span data-i18n="coffee">Buy Me a Coffee</span>
+    <span class="coffee-txt" data-i18n="coffee">Buy Me a Coffee</span>
   </button>
 </header>
 
-<nav class="tabbar" id="tabbar" aria-label="Abas"></nav>
+<div class="tabbar-wrap" id="tabbar-wrap">
+  <div class="tabbar" id="tabbar" role="tablist" data-i18n-aria="tabsLabel" aria-label="Abas"></div>
+  <button type="button" class="tab-new" id="tab-new" data-i18n-title="tabNew" data-i18n-aria="tabNew" title="Nova aba (Ctrl+T)" aria-label="Nova aba (Ctrl+T)">+</button>
+</div>
 
 <div class="shell-body">
-  <aside class="tree" id="tree" aria-label="Arquivos"></aside>
+  <aside class="tree" id="tree" data-i18n-aria="treeTitle" aria-label="Arquivos">
+    <div class="tree-head">
+      <span class="tree-name" id="tree-name">Arquivos</span>
+      <button type="button" class="tree-btn" id="tree-open" data-i18n="treeOpenFolder">Abrir pasta</button>
+      <button type="button" class="tree-btn icon" id="tree-hide" data-i18n-title="treeHide" data-i18n-aria="treeHide" title="Ocultar arquivos" aria-label="Ocultar arquivos">&#10005;</button>
+    </div>
+    <div class="tree-scroll">
+      <ul class="tree-list" id="tree-list" hidden></ul>
+      <p class="tree-note" id="tree-note" hidden></p>
+      <div class="tree-empty" id="tree-empty" hidden>
+        <p id="tree-empty-text"></p>
+        <button type="button" class="btn primary" id="tree-empty-open" data-i18n="openFolder">Abrir uma pasta</button>
+      </div>
+    </div>
+  </aside>
 
   <div class="content">
     <section class="welcome" id="welcome" aria-labelledby="welcome-title" hidden>
@@ -59,6 +95,16 @@
           </div>
           <p class="hint" data-i18n="dropHint">Arraste arquivos .md para cá</p>
         </div>
+
+        <section class="card" aria-labelledby="favs-title">
+          <div class="card-head">
+            <h2 id="favs-title" data-i18n="favsTitle">Favoritos</h2>
+          </div>
+          <ul class="recent-list" id="fav-list" hidden></ul>
+          <div class="empty" id="fav-empty">
+            <p class="muted" data-i18n="favsEmpty">Nenhum favorito ainda. Abra um arquivo e clique na estrela da barra (ou Ctrl+D) para deixá-lo aqui, sempre à mão.</p>
+          </div>
+        </section>
 
         <section class="card" aria-labelledby="recents-title">
           <div class="card-head">
@@ -87,8 +133,14 @@
       </div>
     </section>
 
-    <div class="layout"><aside class="toc" id="toc" aria-label="Índice"></aside><main class="doc" id="doc"><article class="markdown-body"></article></main></div>
+    <div class="layout"><aside class="toc" id="toc" data-i18n-aria="tocLabel" aria-label="Índice"></aside><main class="doc" id="doc"><article class="markdown-body"></article></main></div>
   </div>
+</div>
+
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+
+<div class="dropzone" id="dropzone" aria-hidden="true" hidden>
+  <p data-i18n="dropTitle">Solte arquivos .md ou uma pasta</p>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -117,13 +169,13 @@
         <tr><th scope="row"><kbd>Ctrl+O</kbd></th><td data-i18n="sc_open">Abrir arquivo</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+T</kbd></th><td data-i18n="sc_newtab">Aba nova</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+W</kbd></th><td data-i18n="sc_closetab">Fechar aba</td><td></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></th><td data-i18n="sc_switch">Trocar de aba</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></th><td data-i18n="sc_switch">Trocar de aba</td><td></td></tr>
         <tr><th scope="row"><kbd>Alt+←</kbd> / <kbd>Alt+→</kbd></th><td data-i18n="sc_back">Voltar e avançar</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+F</kbd></th><td data-i18n="sc_find">Localizar no documento</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+Shift+F</kbd></th><td data-i18n="sc_findfolder">Buscar na pasta</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+B</kbd></th><td data-i18n="sc_files">Mostrar ou ocultar arquivos</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+\</kbd></th><td data-i18n="sc_toc">Mostrar ou ocultar índice</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+D</kbd></th><td data-i18n="sc_fav">Favoritar arquivo</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+B</kbd></th><td data-i18n="sc_files">Mostrar ou ocultar arquivos</td><td></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+\</kbd></th><td data-i18n="sc_toc">Mostrar ou ocultar índice</td><td></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+D</kbd></th><td data-i18n="sc_fav">Favoritar arquivo</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+E</kbd></th><td data-i18n="sc_export">Exportar HTML</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
         <tr><th scope="row"><kbd>Ctrl+P</kbd></th><td data-i18n="sc_print">Imprimir ou salvar em PDF</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
         <tr><th scope="row"><kbd>F5</kbd></th><td data-i18n="sc_present">Apresentação</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>

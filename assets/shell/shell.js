@@ -1,5 +1,5 @@
-// MDVIEW — casca da janela: barra, tela inicial, splash, Sobre e atalhos. Sem dependências. Roda offline.
-// O Rust é dono do estado; esta página só desenha e envia comandos (window.ipc.postMessage).
+// MDVIEW — casca da janela: barra, abas, favoritos, árvore de arquivos, índice, tela inicial, splash, Sobre, aviso e arrastar.
+// Sem dependências. Roda offline. O Rust é dono do estado; esta página só desenha e envia comandos (window.ipc.postMessage).
 (function () {
   "use strict";
 
@@ -21,7 +21,29 @@
       helpTitle: "Sobre e atalhos (F1)",
       coffee: "Buy Me a Coffee",
       coffeeTitle: "Apoiar o projeto (abre no navegador)",
-      splashBenefit: "Leia Markdown de forma rápida e bonita, offline.",
+      tabsLabel: "Abas",
+      tabHome: "Início",
+      tabNew: "Nova aba (Ctrl+T)",
+      tabClose: "Fechar aba",
+      favTitle: "Favoritar arquivo (Ctrl+D)",
+      favTitleOn: "Tirar dos favoritos (Ctrl+D)",
+      favsTitle: "Favoritos",
+      favsEmpty: "Nenhum favorito ainda. Abra um arquivo e clique na estrela da barra (ou Ctrl+D) para deixá-lo aqui, sempre à mão.",
+      favsEmptyShort: "Nenhum favorito ainda.",
+      favsRemove: "Remover dos favoritos",
+      menuRecents: "Recentes e favoritos",
+      menuEmpty: "Nenhum arquivo aberto ainda.",
+      filesLabel: "Arquivos",
+      filesTitle: "Mostrar ou ocultar arquivos (Ctrl+B)",
+      treeTitle: "Arquivos",
+      treeOpenFolder: "Abrir pasta",
+      treeHide: "Ocultar arquivos",
+      treeNoFolder: "Nenhuma pasta aberta. Escolha uma pasta para ver aqui os arquivos Markdown dela.",
+      treeNoFiles: "Nenhum arquivo .md nesta pasta.",
+      treeTruncated: "Lista cortada: a pasta tem mais arquivos do que a lista mostra.",
+      tocLabel: "Índice",
+      tocTitle: "Mostrar ou ocultar índice (Ctrl+\\)",
+      dropTitle: "Solte arquivos .md ou uma pasta",
       welcomeTitle: "MDView by Andreunix",
       welcomeBenefit: "Leia seus arquivos Markdown de forma rápida e bonita, direto no seu computador, sem depender da internet.",
       welcomeFor: "Feito para quem escreve, estuda ou documenta em Markdown: READMEs, notas, manuais e relatórios.",
@@ -81,7 +103,29 @@
       helpTitle: "About and shortcuts (F1)",
       coffee: "Buy Me a Coffee",
       coffeeTitle: "Support the project (opens in browser)",
-      splashBenefit: "Read Markdown quickly and beautifully, offline.",
+      tabsLabel: "Tabs",
+      tabHome: "Home",
+      tabNew: "New tab (Ctrl+T)",
+      tabClose: "Close tab",
+      favTitle: "Favorite file (Ctrl+D)",
+      favTitleOn: "Remove from favorites (Ctrl+D)",
+      favsTitle: "Favorites",
+      favsEmpty: "No favorites yet. Open a file and click the star in the toolbar (or press Ctrl+D) to keep it here, always at hand.",
+      favsEmptyShort: "No favorites yet.",
+      favsRemove: "Remove from favorites",
+      menuRecents: "Recent and favorites",
+      menuEmpty: "No file opened yet.",
+      filesLabel: "Files",
+      filesTitle: "Show or hide files (Ctrl+B)",
+      treeTitle: "Files",
+      treeOpenFolder: "Open folder",
+      treeHide: "Hide files",
+      treeNoFolder: "No folder open. Pick one to see its Markdown files here.",
+      treeNoFiles: "No .md files in this folder.",
+      treeTruncated: "List cut short: the folder has more files than the list shows.",
+      tocLabel: "Outline",
+      tocTitle: "Show or hide outline (Ctrl+\\)",
+      dropTitle: "Drop .md files or a folder",
       welcomeTitle: "MDView by Andreunix",
       welcomeBenefit: "Read your Markdown files quickly and beautifully, right on your computer, without needing the internet.",
       welcomeFor: "Made for anyone who writes, studies or documents in Markdown: READMEs, notes, manuals and reports.",
@@ -128,16 +172,30 @@
   };
 
   var THEMES = ["andreunix", "light", "dark"];
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var STAR_D = "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8-4.3-4.1 5.9-.9z";
+  var mqToc = window.matchMedia("(max-width: 1099px)");   // índice vira gaveta
+  var mqTree = window.matchMedia("(max-width: 899px)");   // árvore vira gaveta
+
   var lang = "pt";
   var theme = "andreunix";
-  var state = null;      // último onState recebido do Rust
-  var current = null;    // {tabId, path} da página exibida agora
-  var memo = {};         // tabId -> {path, y}: rolagem guardada para voltar à aba
+  var state = null;        // último onState recebido do Rust
+  var current = null;      // {tabId, path} da página exibida agora
+  var memo = {};           // tabId -> {path, y}: rolagem guardada para voltar à aba
   var toastTimer = null;
   var restoreFocusTo = null;
+  var tocDrawer = false;   // índice como gaveta em telas < 1100 px (local, não persiste)
+  var menuOpen = false;    // menu "Recentes"
+  var tabEls = {};         // id -> elemento da aba (reaproveitado entre onState)
+  var lastActiveTab = null;
+  var expanded = Object.create(null);  // pasta (caminho relativo) -> aberta?
+  var treeRootSeen = null;
+  var treeSig = null;
+  var lastActiveRel = null;
   var layoutEl = null;
   var welcomeEl = null;
   var dlg = null;
+  var E = {};              // elementos da casca, preenchidos em init()
 
   function $(id) { return document.getElementById(id); }
 
@@ -158,6 +216,45 @@
   }
 
   function external(href) { send({ type: "external", href: href }); }
+
+  function prefs() { return (state && state.prefs) || {}; }
+  function tabsOf() { return (state && state.tabs) || []; }
+  function onWelcome() { return !current || current.path == null; }
+  function isFav(path) {
+    return ((state && state.favorites) || []).some(function (f) { return f && f.path === path; });
+  }
+  function tocHasHeads() { return !!E.toc && E.toc.classList.contains("has-items"); }
+  function overlayOn() {
+    return (tocDrawer && mqToc.matches) || (!!prefs().treeOpen && mqTree.matches);
+  }
+
+  function svgIcon(d, cls) {
+    var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    if (cls) svg.setAttribute("class", cls);
+    var p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+    return svg;
+  }
+
+  // Foco: as listas são refeitas a cada onState; se o foco se perder, volta ao item de mesma chave.
+  function focusedKey() {
+    var a = document.activeElement;
+    var k = a && a.getAttribute ? a.getAttribute("data-key") : null;
+    return k || null;
+  }
+  function restoreFocus(key) {
+    var els = document.querySelectorAll("[data-key]");
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].getAttribute("data-key") === key && !els[i].disabled) {
+        els[i].focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
 
   // ---------- Idioma e tema ----------
   function applyI18n() {
@@ -181,56 +278,214 @@
     document.documentElement.setAttribute("data-theme", theme);
   }
 
-  function updateToolbar() {
+  // Estado dos botões da barra, do índice e dos painéis. Chamada após cada onState e onDoc.
+  function updateChrome() {
     var s = state || {};
+    var pf = prefs();
+    var welcome = onWelcome();
+    var fav = !welcome && isFav(current.path);
+    var body = document.body;
+
+    body.classList.toggle("no-tabs", tabsOf().length === 0);
+    body.classList.toggle("tree-pref", !!pf.treeOpen);
+    body.classList.toggle("toc-pref", !!pf.tocOpen);
+    body.classList.toggle("toc-drawer", tocDrawer && mqToc.matches);
+    body.classList.toggle("overlay-on", overlayOn());
+
     $("btn-back").disabled = !s.canBack;
     $("btn-forward").disabled = !s.canForward;
     var label = t("theme") + ": " + t("theme_" + theme);
     $("theme-label").textContent = label;
     $("btn-theme").setAttribute("aria-label", label);
+
+    E.btnFav.disabled = welcome;
+    E.btnFav.setAttribute("aria-pressed", String(fav));
+    var favLabel = fav ? t("favTitleOn") : t("favTitle");
+    E.btnFav.title = favLabel;
+    E.btnFav.setAttribute("aria-label", favLabel);
+
+    E.btnToc.disabled = welcome || !tocHasHeads();
+    E.btnToc.setAttribute("aria-pressed", String(mqToc.matches ? tocDrawer : !!pf.tocOpen));
+    E.btnTree.setAttribute("aria-pressed", String(!!pf.treeOpen));
   }
 
-  // ---------- Tela inicial ----------
+  // ---------- Abas ----------
+  function tabLabel(tb) { return tb.path ? String(tb.title || tb.path) : t("tabHome"); }
+
+  function tabNodes() { return Array.prototype.slice.call(E.tabbar.querySelectorAll("[role='tab']")); }
+
+  function makeTab(id) {
+    var el = document.createElement("div");
+    el.setAttribute("role", "tab");
+    el.className = "tab";
+    el.mdTabId = id;
+
+    var title = document.createElement("span");
+    title.className = "tab-title";
+    el.appendChild(title);
+
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "tab-x";
+    x.tabIndex = -1;          // o teclado fecha a aba com Ctrl+W
+    x.textContent = "×";
+    x.addEventListener("click", function (e) { e.stopPropagation(); cmd("closeTab", { id: id }); });
+    el.appendChild(x);
+
+    el.addEventListener("click", function () { cmd("activateTab", { id: id }); });
+    // Botão do meio fecha a aba; o mousedown cancelado impede a rolagem automática do Windows.
+    el.addEventListener("mousedown", function (e) { if (e.button === 1) e.preventDefault(); });
+    el.addEventListener("auxclick", function (e) {
+      if (e.button === 1) { e.preventDefault(); cmd("closeTab", { id: id }); }
+    });
+    return el;
+  }
+
+  function fillTab(el, tb, isActive) {
+    var label = tabLabel(tb);
+    el.className = "tab" + (isActive ? " active" : "");
+    el.setAttribute("aria-selected", String(isActive));
+    el.tabIndex = isActive ? 0 : -1;
+    el.title = tb.path ? String(tb.path) : t("tabHome");
+    el.firstChild.textContent = label;
+    el.lastChild.title = t("tabClose");
+    el.lastChild.setAttribute("aria-label", t("tabClose") + ": " + label);
+  }
+
+  function revealTab(el) {
+    var box = E.tabbar;
+    var l = el.offsetLeft;
+    var r = l + el.offsetWidth;
+    if (l < box.scrollLeft) box.scrollLeft = Math.max(0, l - 8);
+    else if (r > box.scrollLeft + box.clientWidth) box.scrollLeft = r - box.clientWidth + 8;
+  }
+
+  function renderTabs(tabs, active) {
+    var seen = {};
+    tabs.forEach(function (tb, i) {
+      var key = String(tb.id);
+      var el = tabEls[key];
+      if (!el) { el = makeTab(tb.id); tabEls[key] = el; }
+      seen[key] = true;
+      fillTab(el, tb, String(tb.id) === String(active));
+      if (E.tabbar.childNodes[i] !== el) E.tabbar.insertBefore(el, E.tabbar.childNodes[i] || null);
+    });
+    Object.keys(tabEls).forEach(function (k) {
+      if (seen[k]) return;
+      var el = tabEls[k];
+      if (el.parentNode) el.parentNode.removeChild(el);
+      delete tabEls[k];
+    });
+    if (active !== lastActiveTab) {
+      lastActiveTab = active;
+      var act = tabEls[String(active)];
+      if (act) revealTab(act);
+    }
+  }
+
+  function focusTab(el) {
+    if (!el) return;
+    tabNodes().forEach(function (x) { x.tabIndex = -1; });
+    el.tabIndex = 0;
+    el.focus();
+    revealTab(el);
+  }
+
+  // Teclado na faixa de abas: setas e Início/Fim movem o foco; Enter ou Espaço ativa.
+  function onTabKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    var el = e.target.closest ? e.target.closest("[role='tab']") : null;
+    if (!el) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      cmd("activateTab", { id: el.mdTabId });
+      return;
+    }
+    var all = tabNodes();
+    var i = all.indexOf(el);
+    var j;
+    if (e.key === "ArrowRight") j = (i + 1) % all.length;
+    else if (e.key === "ArrowLeft") j = (i - 1 + all.length) % all.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = all.length - 1;
+    else return;
+    e.preventDefault();
+    focusTab(all[j]);
+  }
+
+  // ---------- Listas da tela inicial e do menu ----------
+  // Monta o botão de um item (recente ou favorito). Mesmo estilo nos dois.
+  function entryButton(r, key, cls, onOpen) {
+    var exists = r.exists !== false;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = cls;
+    if (key) btn.setAttribute("data-key", key);
+    btn.disabled = !exists;
+    btn.title = String(r.path || "");
+
+    var name = document.createElement("span");
+    name.className = "recent-name";
+    name.textContent = String(r.name || r.path || "");
+    btn.appendChild(name);
+
+    var dir = document.createElement("span");
+    dir.className = "recent-dir";
+    dir.textContent = String(r.dir || "");
+    btn.appendChild(dir);
+
+    if (!exists) {
+      var miss = document.createElement("span");
+      miss.className = "recent-missing";
+      miss.textContent = t("missing");
+      btn.appendChild(miss);
+    }
+    btn.addEventListener("click", onOpen);
+    return btn;
+  }
+
   function renderRecents(list) {
-    var ul = $("recent-list");
-    var empty = $("recent-empty");
-    var clear = $("w-clear");
-    var hasAny = list.length > 0;
+    var ul = E.recentList;
+    var k = focusedKey();
     ul.textContent = "";
-    ul.hidden = !hasAny;
-    empty.hidden = hasAny;
-    clear.hidden = !hasAny;
-
+    ul.hidden = list.length === 0;
+    E.recentEmpty.hidden = list.length > 0;
+    E.clearRecents.hidden = list.length === 0;
     list.forEach(function (r) {
-      var exists = r.exists !== false;
       var li = document.createElement("li");
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "recent-item";
-      btn.disabled = !exists;
-      btn.title = String(r.path || "");
-
-      var name = document.createElement("span");
-      name.className = "recent-name";
-      name.textContent = String(r.name || r.path || "");
-      btn.appendChild(name);
-
-      var dir = document.createElement("span");
-      dir.className = "recent-dir";
-      dir.textContent = String(r.dir || "");
-      btn.appendChild(dir);
-
-      if (!exists) {
-        var miss = document.createElement("span");
-        miss.className = "recent-missing";
-        miss.textContent = t("missing");
-        btn.appendChild(miss);
-      }
-
-      btn.addEventListener("click", function () { cmd("openPath", { path: r.path }); });
-      li.appendChild(btn);
+      li.appendChild(entryButton(r, "rec:" + r.path, "recent-item", function () {
+        cmd("openPath", { path: r.path });
+      }));
       ul.appendChild(li);
     });
+    if (k && document.activeElement === document.body) restoreFocus(k);
+  }
+
+  function renderFavorites(list) {
+    var ul = E.favList;
+    var k = focusedKey();
+    ul.textContent = "";
+    ul.hidden = list.length === 0;
+    E.favEmpty.hidden = list.length > 0;
+    list.forEach(function (r) {
+      var li = document.createElement("li");
+      li.className = "list-row";
+      li.appendChild(entryButton(r, "fav:" + r.path, "recent-item", function () {
+        cmd("openPath", { path: r.path });
+      }));
+      var star = document.createElement("button");
+      star.type = "button";
+      star.className = "star-btn";
+      star.setAttribute("data-key", "favstar:" + r.path);
+      var label = t("favsRemove") + ": " + String(r.name || r.path || "");
+      star.title = label;
+      star.setAttribute("aria-label", label);
+      star.appendChild(svgIcon(STAR_D, "star-ico"));
+      star.addEventListener("click", function () { cmd("toggleFavorite", { path: r.path }); });
+      li.appendChild(star);
+      ul.appendChild(li);
+    });
+    if (k && document.activeElement === document.body) restoreFocus(k);
   }
 
   function renderAboutVersion() {
@@ -240,6 +495,272 @@
     el.hidden = !v;
   }
 
+  // ---------- Menu "Recentes" (favoritos + até 10 recentes) ----------
+  function menuItems() {
+    return Array.prototype.slice.call(E.menu.querySelectorAll("[role='menuitem']:not([disabled])"));
+  }
+
+  function menuLabel(text) {
+    var d = document.createElement("div");
+    d.className = "menu-label";
+    d.setAttribute("role", "presentation");
+    d.textContent = text;
+    return d;
+  }
+
+  function menuNote(text) {
+    var d = document.createElement("div");
+    d.className = "menu-note";
+    d.setAttribute("role", "presentation");
+    d.textContent = text;
+    return d;
+  }
+
+  function menuSep() {
+    var d = document.createElement("div");
+    d.className = "menu-sep";
+    d.setAttribute("role", "separator");
+    return d;
+  }
+
+  function menuItem(r) {
+    var btn = entryButton(r, "", "menu-item", function () {
+      closeRecentMenu(false);
+      cmd("openPath", { path: r.path, newTab: true });
+    });
+    btn.setAttribute("role", "menuitem");
+    btn.tabIndex = -1;
+    return btn;
+  }
+
+  function renderMenu() {
+    var s = state || {};
+    var favs = s.favorites || [];
+    var recs = (s.recents || []).slice(0, 10);
+    var m = E.menu;
+    m.textContent = "";
+    m.appendChild(menuLabel(t("favsTitle")));
+    if (!favs.length) m.appendChild(menuNote(t("favsEmptyShort")));
+    favs.forEach(function (r) { m.appendChild(menuItem(r)); });
+    m.appendChild(menuSep());
+    m.appendChild(menuLabel(t("recentsTitle")));
+    if (!recs.length) m.appendChild(menuNote(t("menuEmpty")));
+    recs.forEach(function (r) { m.appendChild(menuItem(r)); });
+    m.appendChild(menuSep());
+    var clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "menu-item menu-clear";
+    clear.setAttribute("role", "menuitem");
+    clear.tabIndex = -1;
+    clear.textContent = t("clearRecents");
+    clear.disabled = recs.length === 0;
+    clear.addEventListener("click", function () {
+      cmd("clearRecents");
+      closeRecentMenu(true);
+    });
+    m.appendChild(clear);
+  }
+
+  function openRecentMenu(focusFirst) {
+    renderMenu();
+    E.menu.hidden = false;
+    menuOpen = true;
+    E.btnRecent.setAttribute("aria-expanded", "true");
+    if (focusFirst) {
+      var items = menuItems();
+      if (items[0]) items[0].focus();
+    }
+  }
+
+  function closeRecentMenu(returnFocus) {
+    if (!menuOpen) return;
+    menuOpen = false;
+    E.menu.hidden = true;
+    E.btnRecent.setAttribute("aria-expanded", "false");
+    if (returnFocus) E.btnRecent.focus();
+  }
+
+  function onMenuKey(e) {
+    var items = menuItems();
+    var i = items.indexOf(document.activeElement);
+    var j;
+    if (e.key === "ArrowDown") j = i < 0 ? 0 : (i + 1) % items.length;
+    else if (e.key === "ArrowUp") j = i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = items.length - 1;
+    else return;
+    e.preventDefault();
+    if (items[j]) items[j].focus();
+  }
+
+  // ---------- Árvore de arquivos ----------
+  function stripSlash(p) { return String(p || "").replace(/[\\\/]+$/, ""); }
+
+  // Caminho relativo ('/') do arquivo ativo dentro da pasta da árvore, ou null.
+  function activeRelOf(root) {
+    var p = current && current.path;
+    if (!p || !root) return null;
+    var base = root.split("/").join("\\") + "\\";
+    var full = String(p).split("/").join("\\");
+    if (full.slice(0, base.length).toLowerCase() !== base.toLowerCase()) return null;
+    return full.slice(base.length).split("\\").join("/");
+  }
+
+  function findRel(files, rel) {
+    if (!rel) return null;
+    var low = rel.toLowerCase();
+    for (var i = 0; i < files.length; i++) {
+      if (String(files[i]).toLowerCase() === low) return String(files[i]);
+    }
+    return null;
+  }
+
+  function expandAncestors(rel) {
+    var parts = rel.split("/");
+    var acc = "";
+    for (var i = 0; i < parts.length - 1; i++) {
+      acc = acc ? acc + "/" + parts[i] : parts[i];
+      expanded[acc] = true;
+    }
+  }
+
+  function buildModel(files) {
+    var top = { key: "", dirs: Object.create(null), files: [] };
+    files.forEach(function (rel) {
+      var parts = String(rel).split("/");
+      var node = top;
+      for (var i = 0; i < parts.length - 1; i++) {
+        var name = parts[i];
+        if (!node.dirs[name]) {
+          node.dirs[name] = {
+            name: name,
+            key: node.key ? node.key + "/" + name : name,
+            dirs: Object.create(null),
+            files: []
+          };
+        }
+        node = node.dirs[name];
+      }
+      node.files.push({ name: parts[parts.length - 1], rel: String(rel) });
+    });
+    return top;
+  }
+
+  var collator = function (a, b) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }); };
+
+  // Pastas primeiro, depois arquivos; cada grupo em ordem natural.
+  function renderLevel(node, ul, depth, root, activeRel) {
+    Object.keys(node.dirs).sort(collator).forEach(function (name) {
+      var dn = node.dirs[name];
+      var open = !!expanded[dn.key];
+      var li = document.createElement("li");
+      li.className = "tree-li";
+
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tree-row tree-dir";
+      btn.setAttribute("data-key", "d:" + dn.key);
+      btn.setAttribute("aria-expanded", String(open));
+      btn.style.setProperty("--depth", String(depth));
+      btn.appendChild(svgIcon("M9 6l6 6-6 6", "tree-chev"));
+      var txt = document.createElement("span");
+      txt.className = "tree-txt";
+      txt.textContent = dn.name;
+      btn.appendChild(txt);
+
+      var sub = document.createElement("ul");
+      sub.className = "tree-sub";
+      sub.hidden = !open;
+      btn.addEventListener("click", function () {
+        var now = !expanded[dn.key];
+        expanded[dn.key] = now;
+        btn.setAttribute("aria-expanded", String(now));
+        sub.hidden = !now;
+      });
+
+      li.appendChild(btn);
+      li.appendChild(sub);
+      renderLevel(dn, sub, depth + 1, root, activeRel);
+      ul.appendChild(li);
+    });
+
+    node.files.slice().sort(function (a, b) { return collator(a.name, b.name); }).forEach(function (f) {
+      var li = document.createElement("li");
+      li.className = "tree-li";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tree-row tree-file";
+      btn.setAttribute("data-key", "f:" + f.rel);
+      btn.style.setProperty("--depth", String(depth));
+      var pad = document.createElement("span");
+      pad.className = "tree-pad";
+      pad.setAttribute("aria-hidden", "true");
+      btn.appendChild(pad);
+      var txt = document.createElement("span");
+      txt.className = "tree-txt";
+      txt.textContent = f.name;
+      btn.appendChild(txt);
+      if (activeRel !== null && f.rel === activeRel) {
+        btn.classList.add("active");
+        btn.setAttribute("aria-current", "page");
+      }
+      btn.addEventListener("click", function () {
+        cmd("openPath", { path: root + "\\" + f.rel.split("/").join("\\"), newTab: true });
+        if (mqTree.matches) cmd("setPref", { key: "treeOpen", value: false });   // gaveta fecha ao escolher
+      });
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  }
+
+  function refreshTree() {
+    var tr = state && state.tree;
+    var k = focusedKey();
+    if (!tr) {
+      treeRootSeen = null;
+      treeSig = null;
+      lastActiveRel = null;
+      expanded = Object.create(null);
+      E.treeName.textContent = t("treeTitle");
+      E.treeName.title = "";
+      E.treeList.textContent = "";
+      E.treeList.hidden = true;
+      E.treeNote.hidden = true;
+      E.treeEmptyText.textContent = t("treeNoFolder");
+      E.treeEmpty.hidden = false;
+      return;
+    }
+    var root = stripSlash(tr.root);
+    if (root !== treeRootSeen) {
+      treeRootSeen = root;
+      expanded = Object.create(null);
+      lastActiveRel = null;
+      treeSig = null;
+    }
+    var files = tr.files || [];
+    var activeRel = findRel(files, activeRelOf(root));
+    var changed = activeRel !== lastActiveRel;
+    if (changed) {
+      lastActiveRel = activeRel;
+      if (activeRel) expandAncestors(activeRel);
+    }
+    var sig = root + "\u0001" + (tr.truncated ? "1" : "0") + "\u0001" + files.join("\u0001");
+    if (!changed && sig === treeSig) return;
+    treeSig = sig;
+
+    E.treeName.textContent = String(tr.name || tr.root || "");
+    E.treeName.title = String(tr.root || "");
+    E.treeList.textContent = "";
+    renderLevel(buildModel(files), E.treeList, 0, root, activeRel);
+    E.treeList.hidden = files.length === 0;
+    E.treeNote.textContent = t("treeTruncated");
+    E.treeNote.hidden = !tr.truncated;
+    E.treeEmptyText.textContent = t("treeNoFiles");
+    E.treeEmpty.hidden = files.length > 0;
+    if (k && document.activeElement === document.body) restoreFocus(k);
+  }
+
+  // ---------- Telas e documento ----------
   function showWelcome() {
     layoutEl.hidden = true;   // esconde o documento e o índice juntos
     welcomeEl.hidden = false;
@@ -254,13 +775,16 @@
   // ---------- API chamada pelo Rust ----------
   function onState(s) {
     state = s || {};
-    var prefs = state.prefs || {};
-    lang = prefs.lang === "en" ? "en" : "pt";
-    applyTheme(prefs.theme);
+    var pf = prefs();
+    lang = pf.lang === "en" ? "en" : "pt";
+    applyTheme(pf.theme);
     applyI18n();
-    updateToolbar();
+    renderTabs(tabsOf(), state.active);
     renderRecents(state.recents || []);
+    renderFavorites(state.favorites || []);
+    refreshTree();
     renderAboutVersion();
+    updateChrome();
   }
 
   function onDoc(d) {
@@ -270,14 +794,20 @@
       memo[current.tabId] = { path: current.path, y: window.scrollY };
     }
     current = { tabId: d.tabId, path: d.path == null ? null : d.path };
+    if (!d.reload) tocDrawer = false;
 
-    if (d.path == null) { showWelcome(); return; }
-
-    showDoc();
-    if (window.mdview) window.mdview.setBody(d.html || "");
-    if (d.reload) return;   // live reload: setBody já mantém a rolagem
-    var m = memo[d.tabId];
-    window.scrollTo(0, m && m.path === d.path ? m.y : 0);
+    if (current.path == null) {
+      showWelcome();
+    } else {
+      showDoc();
+      if (window.mdview) window.mdview.setBody(d.html || "");
+      if (!d.reload) {   // live reload: setBody já mantém a rolagem
+        var m = memo[d.tabId];
+        window.scrollTo(0, m && m.path === d.path ? m.y : 0);
+      }
+    }
+    refreshTree();
+    updateChrome();
   }
 
   // Busca na pasta chega na fase 5; até lá o Rust não envia resultados.
@@ -294,13 +824,47 @@
   // Chamado por app.js quando um link relativo não é .md, âncora nem web.
   function onBlockedLink() { toast(t("toastBlocked")); }
 
+  // Arrastar arquivos: o Rust liga e desliga a faixa tracejada.
+  function dragState(on) {
+    if (E.dropzone) E.dropzone.hidden = !on;
+  }
+
   window.mdviewShell = {
     onState: onState,
     onDoc: onDoc,
     onSearch: onSearch,
     toast: toast,
-    onBlockedLink: onBlockedLink
+    onBlockedLink: onBlockedLink,
+    dragState: dragState
   };
+
+  // ---------- Índice e árvore: alternar, fechar ----------
+  function onWelcomeOrNoHeads() { return onWelcome() || !tocHasHeads(); }
+
+  function toggleToc() {
+    if (onWelcomeOrNoHeads()) return;
+    if (mqToc.matches) {
+      tocDrawer = !tocDrawer;   // abaixo de 1100 px: gaveta local, não persiste
+      updateChrome();
+    } else {
+      cmd("setPref", { key: "tocOpen", value: !prefs().tocOpen });
+    }
+  }
+
+  function toggleTree() {
+    cmd("setPref", { key: "treeOpen", value: !prefs().treeOpen });
+  }
+
+  function toggleFav() {
+    if (!onWelcome()) cmd("toggleFavorite");
+  }
+
+  // Esc e clique no véu: fecha a gaveta do índice e, se estiver aberta em tela estreita, a da árvore.
+  function closeOverlays() {
+    tocDrawer = false;
+    if (mqTree.matches && prefs().treeOpen) cmd("setPref", { key: "treeOpen", value: false });
+    updateChrome();
+  }
 
   // ---------- Sobre (diálogo nativo: foco preso e Esc já vêm prontos) ----------
   function openAbout() {
@@ -324,7 +888,12 @@
   // ---------- Atalhos da casca ----------
   function onKey(e) {
     if (e.key === "Escape") {
-      if (dlg.open) { e.preventDefault(); closeAbout(); }
+      if (dlg.open) { e.preventDefault(); closeAbout(); return; }
+      if (menuOpen) { e.preventDefault(); closeRecentMenu(true); return; }
+      if (overlayOn() && !(e.target.closest && e.target.closest(".findbar"))) {
+        e.preventDefault();
+        closeOverlays();
+      }
       return;
     }
     if (e.key === "F1") {
@@ -334,6 +903,11 @@
     }
     if (dlg.open) return;   // com o Sobre aberto, os demais atalhos ficam quietos
 
+    if (e.ctrlKey && e.key === "Tab" && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      cmd(e.shiftKey ? "prevTab" : "nextTab");
+      return;
+    }
     if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); cmd("back"); return; }
     if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); cmd("forward"); return; }
 
@@ -345,6 +919,9 @@
         e.preventDefault();
         if (state && state.active != null) cmd("closeTab", { id: state.active });
       }
+      else if (k === "d") { e.preventDefault(); toggleFav(); }
+      else if (k === "b") { e.preventDefault(); toggleTree(); }
+      else if (e.key === "\\") { e.preventDefault(); toggleToc(); }
     }
   }
 
@@ -365,20 +942,62 @@
     document.addEventListener("pointerdown", hide, true);
   }
 
+  function addMq(mq, fn) {
+    if (mq.addEventListener) mq.addEventListener("change", fn);
+    else mq.addListener(fn);
+  }
+
   // ---------- Ligação dos controles ----------
   function wire() {
     $("btn-open").addEventListener("click", function () { cmd("openDialog"); });
     $("btn-back").addEventListener("click", function () { cmd("back"); });
     $("btn-forward").addEventListener("click", function () { cmd("forward"); });
+    E.btnFav.addEventListener("click", toggleFav);
+
+    E.btnRecent.addEventListener("click", function () {
+      if (menuOpen) closeRecentMenu(false);
+      else openRecentMenu(true);
+    });
+    E.btnRecent.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      if (!menuOpen) { openRecentMenu(true); return; }
+      var items = menuItems();
+      if (items[0]) items[0].focus();
+    });
+    E.menu.addEventListener("keydown", onMenuKey);
+    // Foco que sai do menu (Tab ou clique fora) fecha o menu.
+    E.recentWrap.addEventListener("focusout", function (e) {
+      if (menuOpen && !E.recentWrap.contains(e.relatedTarget)) closeRecentMenu(false);
+    });
+
+    E.btnToc.addEventListener("click", toggleToc);
+    E.btnTree.addEventListener("click", toggleTree);
     $("btn-theme").addEventListener("click", function () {
       var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
       cmd("setPref", { key: "theme", value: next });
     });
     $("btn-help").addEventListener("click", openAbout);
 
+    E.tabNew.addEventListener("click", function () { cmd("newTab"); });
+    E.tabbar.addEventListener("keydown", onTabKey);
+
+    E.treeOpen.addEventListener("click", function () { cmd("openFolderDialog"); });
+    E.treeEmptyOpen.addEventListener("click", function () { cmd("openFolderDialog"); });
+    E.treeHide.addEventListener("click", function () { cmd("setPref", { key: "treeOpen", value: false }); });
+
     $("w-open").addEventListener("click", function () { cmd("openDialog"); });
     $("w-folder").addEventListener("click", function () { cmd("openFolderDialog"); });
     $("w-clear").addEventListener("click", function () { cmd("clearRecents"); });
+
+    E.scrim.addEventListener("click", closeOverlays);
+    // Clicar num link do índice fecha a gaveta (em tela larga, o índice fica aberto).
+    E.toc.addEventListener("click", function (e) {
+      if (tocDrawer && e.target.closest && e.target.closest("a")) {
+        tocDrawer = false;
+        updateChrome();
+      }
+    });
 
     document.querySelectorAll("[data-external]").forEach(function (b) {
       b.addEventListener("click", function () { external(b.getAttribute("data-external")); });
@@ -394,19 +1013,57 @@
     dlg.addEventListener("close", onAboutClosed);
 
     document.addEventListener("keydown", onKey);
-    // Arrastar arquivos não pode navegar a página; o Rust trata o drop (fase 2).
+    // Arrastar arquivos não pode navegar a página; o Rust trata o drop.
     document.addEventListener("dragover", function (e) { e.preventDefault(); });
-    document.addEventListener("drop", function (e) { e.preventDefault(); });
+    document.addEventListener("drop", function (e) { e.preventDefault(); dragState(false); });
+    document.addEventListener("dragleave", function (e) {
+      if (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
+        dragState(false);
+      }
+    });
+    window.addEventListener("blur", function () { dragState(false); });
+
+    addMq(mqToc, function () {
+      if (!mqToc.matches) tocDrawer = false;   // ao alargar, o índice volta a ser coluna
+      updateChrome();
+    });
+    addMq(mqTree, updateChrome);
   }
 
   function init() {
     layoutEl = document.querySelector(".layout");
     welcomeEl = $("welcome");
     dlg = $("about");
+    E.tabbar = $("tabbar");
+    E.tabNew = $("tab-new");
+    E.treeName = $("tree-name");
+    E.treeOpen = $("tree-open");
+    E.treeHide = $("tree-hide");
+    E.treeList = $("tree-list");
+    E.treeNote = $("tree-note");
+    E.treeEmpty = $("tree-empty");
+    E.treeEmptyText = $("tree-empty-text");
+    E.treeEmptyOpen = $("tree-empty-open");
+    E.toc = $("toc");
+    E.btnFav = $("btn-fav");
+    E.btnRecent = $("btn-recent");
+    E.recentWrap = $("recent-wrap");
+    E.menu = $("recent-menu");
+    E.btnToc = $("btn-toc");
+    E.btnTree = $("btn-tree");
+    E.favList = $("fav-list");
+    E.favEmpty = $("fav-empty");
+    E.recentList = $("recent-list");
+    E.recentEmpty = $("recent-empty");
+    E.clearRecents = $("w-clear");
+    E.dropzone = $("dropzone");
+    E.scrim = $("scrim");
+
     applyI18n();
     wire();
     showWelcome();          // até o primeiro onDoc, a tela inicial é o que aparece
     initSplash();
+    updateChrome();
     send({ type: "ready" });
   }
 
