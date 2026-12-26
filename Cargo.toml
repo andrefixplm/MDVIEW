@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mdview-core", "crates/mdview-app"]
+members = ["crates/mdview-core", "crates/mdview-app", "crates/mdview-preview"]
 
 [profile.release]
 opt-level = 3

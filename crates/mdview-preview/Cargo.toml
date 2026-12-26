@@ -1,0 +1,30 @@
+[package]
+name = "mdview-preview"
+version = "0.1.0"
+edition = "2021"
+description = "MDVIEW: Preview Handler (painel de pré-visualização do Explorer)"
+
+[lib]
+name = "mdview_preview"
+crate-type = ["cdylib"]
+
+[dependencies]
+mdview-core = { path = "../mdview-core" }
+percent-encoding = "2.3.2"
+wry = "0.57.0"
+
+# O macro `#[implement]` gera código que referencia `::windows_core::`.
+windows-core = "0.62.2"
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+]

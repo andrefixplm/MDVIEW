@@ -5,6 +5,8 @@
 //!   mdview --register           associa .md/.markdown ao MDVIEW (usuário atual)
 //!   mdview --register --no-default  igual, mas sem tomar o app padrão de .md
 //!   mdview --unregister         remove a integração do Explorer
+//!   mdview --register-preview   registra o preview handler (painel do Explorer)
+//!   mdview --unregister-preview remove o preview handler
 
 mod instance;
 mod protocol;
@@ -41,6 +43,18 @@ fn main() {
             return report(registry::register(&current_exe(), set_default), "Integração registrada.");
         }
         Some("--unregister") => return report(registry::unregister(), "Integração removida."),
+        Some("--register-preview") => {
+            return report(
+                registry::register_preview(&preview_dll()),
+                "Preview Handler registrado.",
+            );
+        }
+        Some("--unregister-preview") => {
+            return report(
+                registry::unregister_preview(),
+                "Preview Handler removido.",
+            );
+        }
         _ => {}
     }
 
@@ -197,6 +211,14 @@ fn absolute(p: &Path) -> PathBuf {
 
 fn current_exe() -> PathBuf {
     env::current_exe().unwrap_or_else(|_| PathBuf::from("mdview.exe"))
+}
+
+/// Caminho da DLL do preview handler, que fica ao lado do executável.
+fn preview_dll() -> PathBuf {
+    current_exe()
+        .parent()
+        .map(|dir| dir.join("mdview-preview.dll"))
+        .unwrap_or_else(|| PathBuf::from("mdview-preview.dll"))
 }
 
 fn report(result: std::io::Result<()>, ok_msg: &str) {
