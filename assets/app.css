@@ -1,5 +1,26 @@
 /* MDVIEW — tema. Cores em tokens; claro por padrão, escuro via prefers-color-scheme
-   ou data-theme="dark" (definido pelo botão de tema). */
+   ou data-theme="dark". O tema "andreunix" (padrão da casca) fica no fim do arquivo.
+   Tokens sem cor (fontes, espaços, raios, sombras) valem para o documento e para a casca. */
+:root {
+  --font-text: "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-head: "Space Grotesk", "Plus Jakarta Sans", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px var(--shadow-color);
+  --shadow-md: 0 4px 16px var(--shadow-color);
+  --shadow-lg: 0 16px 48px var(--shadow-color);
+}
+
 :root {
   color-scheme: light;
   --bg: #ffffff;
@@ -11,6 +32,13 @@
   --accent: #0969da;
   --mark-bg: #fff8c5;
   --toc-bg: #f6f8fa;
+  --surface: #f6f8fa;
+  --on-accent: #ffffff;
+  --amber: #F59E0B;
+  --amber-fg: #1f2328;
+  --focus: #0969da;
+  --mark-fg: #1f2328;
+  --shadow-color: rgba(31, 35, 40, .16);
   --alert-note: #0969da;
   --alert-tip: #1a7f37;
   --alert-warn: #9a6700;
@@ -37,6 +65,13 @@
     --accent: #4493f8;
     --mark-bg: #4d3b00;
     --toc-bg: #161b22;
+    --surface: #161b22;
+    --on-accent: #0d1117;
+    --amber: #F59E0B;
+    --amber-fg: #0d1117;
+    --focus: #4493f8;
+    --mark-fg: #e6edf3;
+    --shadow-color: rgba(0, 0, 0, .5);
     --tk-keyword: #ff7b72;
     --tk-string: #a5d6ff;
     --tk-comment: #8b949e;
@@ -57,6 +92,13 @@
   --accent: #4493f8;
   --mark-bg: #4d3b00;
   --toc-bg: #161b22;
+  --surface: #161b22;
+  --on-accent: #0d1117;
+  --amber: #F59E0B;
+  --amber-fg: #0d1117;
+  --focus: #4493f8;
+  --mark-fg: #e6edf3;
+  --shadow-color: rgba(0, 0, 0, .5);
   --tk-keyword: #ff7b72;
   --tk-string: #a5d6ff;
   --tk-comment: #8b949e;
@@ -65,13 +107,46 @@
   --tk-type: #ffa657;
 }
 
+/* Tema andreunix (padrão da casca): fundo #182026, azul #0EA5E9, claro #F5F2EB, âmbar #F59E0B.
+   Fica depois do bloco prefers-color-scheme para vencê-lo quando data-theme="andreunix". */
+:root[data-theme="andreunix"] {
+  color-scheme: dark;
+  --bg: #182026;
+  --fg: #F5F2EB;
+  --muted: #A7B1BC;
+  --border: #2C3944;
+  --surface: #1E2930;
+  --toc-bg: #151D24;
+  --code-bg: #121A21;
+  --link: #0EA5E9;
+  --accent: #0EA5E9;
+  --on-accent: #182026;
+  --amber: #F59E0B;
+  --amber-fg: #182026;
+  --focus: #7DD3FC;
+  --mark-bg: #F59E0B;
+  --mark-fg: #182026;
+  --shadow-color: rgba(0, 0, 0, .45);
+  --alert-note: #38BDF8;
+  --alert-tip: #34D399;
+  --alert-warn: #F59E0B;
+  --alert-caution: #F87171;
+  --alert-important: #A78BFA;
+  --tk-keyword: #F472B6;
+  --tk-string: #86EFAC;
+  --tk-comment: #8D9EAB;
+  --tk-number: #7DD3FC;
+  --tk-func: #C4B5FD;
+  --tk-type: #FDBA74;
+}
+
 * { box-sizing: border-box; }
 
 html, body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 16px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 16px/1.6 var(--font-text);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -86,7 +161,7 @@ html, body {
   display: none;
   position: sticky;
   top: 0;
-  align-self: start;
+  align-self: stretch;
   max-height: 100vh;
   overflow-y: auto;
   padding: 24px 16px;
@@ -125,6 +200,7 @@ html, body {
 
 .markdown-body h1, .markdown-body h2, .markdown-body h3,
 .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+  font-family: var(--font-head);
   line-height: 1.25;
   margin: 1.6em 0 0.6em;
   font-weight: 600;
@@ -150,11 +226,11 @@ html, body {
 .markdown-body li + li { margin-top: .25em; }
 .markdown-body li.task-list-item { list-style: none; margin-left: -1.4em; }
 .markdown-body li.task-list-item input { margin: 0 .4em 0 0; vertical-align: middle; }
-.markdown-body mark { background: var(--mark-bg); color: inherit; padding: 0 .2em; border-radius: 3px; }
+.markdown-body mark { background: var(--mark-bg); color: var(--mark-fg); padding: 0 .2em; border-radius: 3px; }
 .markdown-body sup, .markdown-body sub { font-size: .75em; }
 
 .markdown-body code, .markdown-body kbd {
-  font: 0.88em/1.4 "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  font: 0.88em/1.4 var(--font-mono);
 }
 .markdown-body :not(pre) > code {
   background: var(--code-bg);
@@ -258,7 +334,7 @@ html, body {
 }
 .findbar button:hover { background: var(--border); }
 .findbar .count { color: var(--muted); font-size: 13px; min-width: 56px; text-align: center; }
-mark.find-hit { background: var(--mark-bg); color: inherit; border-radius: 2px; }
+mark.find-hit { background: var(--mark-bg); color: var(--mark-fg); border-radius: 2px; }
 mark.find-hit.current { outline: 2px solid var(--accent); }
 
 /* Botão de tema */

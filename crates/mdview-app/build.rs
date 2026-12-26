@@ -12,8 +12,8 @@ fn main() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/icon/mdview.ico")
         .set_icon_with_id("../../assets/icon/mdview-doc.ico", "2")
-        .set("FileDescription", "MDVIEW: visualizador Markdown para Windows")
-        .set("ProductName", "MDVIEW")
+        .set("FileDescription", "MDView by Andreunix: visualizador Markdown para Windows")
+        .set("ProductName", "MDView by Andreunix")
         .set("OriginalFilename", "mdview.exe");
     res.compile().expect("falha ao embutir ícones e metadados no mdview.exe");
 }

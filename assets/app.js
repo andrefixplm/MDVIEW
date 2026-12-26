@@ -2,6 +2,8 @@
 (function () {
   "use strict";
 
+  // Na casca (window.MDVIEW_SHELL), o Rust é dono do tema, dos atalhos e do "ready"; aqui sobra só o documento.
+  var SHELL = window.MDVIEW_SHELL === true;
   var THEME_KEY = "mdview-theme";
   var ipc = function (msg) {
     try { window.ipc.postMessage(JSON.stringify(msg)); } catch (_) { /* fora do app */ }
@@ -11,7 +13,7 @@
   function applyTheme(t) {
     if (t) document.documentElement.setAttribute("data-theme", t);
   }
-  try { applyTheme(localStorage.getItem(THEME_KEY)); } catch (_) {}
+  if (!SHELL) { try { applyTheme(localStorage.getItem(THEME_KEY)); } catch (_) {} }
 
   function toggleTheme() {
     var cur = document.documentElement.getAttribute("data-theme");
@@ -24,9 +26,11 @@
   // ---------- Índice (TOC) + scroll-spy ----------
   var spyObserver = null;
 
+  // Recria o índice a partir dos títulos do corpo. Chamada por setBody (e pela casca, se precisar).
   function buildToc() {
     var toc = document.getElementById("toc");
     var layout = document.querySelector(".layout");
+    if (!toc || !layout) return;
     toc.innerHTML = "";
     if (spyObserver) { spyObserver.disconnect(); spyObserver = null; }
 
@@ -77,7 +81,11 @@
     if (/\.(md|markdown)(#.*)?$/i.test(href)) {
       ev.preventDefault();
       ipc({ type: "open", href: href });
+      return;
     }
+    // Outro caminho relativo (imagem, pdf, pasta...) não navega a página: fica bloqueado.
+    ev.preventDefault();
+    if (SHELL && window.mdviewShell && window.mdviewShell.onBlockedLink) window.mdviewShell.onBlockedLink();
   });
 
   // ---------- Busca (Ctrl+F) ----------
@@ -186,7 +194,7 @@
     });
   }
 
-  // ---------- Botão de tema ----------
+  // ---------- Botão de tema flutuante (só fora da casca; na casca a barra tem o seu) ----------
   function buildThemeButton() {
     var b = document.createElement("button");
     b.className = "theme-btn";
@@ -235,7 +243,8 @@
       renderExtras();
       window.scrollTo(0, y);
     },
-    openFind: openFind
+    openFind: openFind,
+    buildToc: buildToc
   };
 
   // ---------- Atalhos ----------
@@ -244,6 +253,8 @@
       e.preventDefault();
       openFind();
     }
+    // Na casca, Ctrl+O/T/W e Alt+setas são tratados por shell.js (que envia os comandos ao Rust).
+    if (SHELL) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
       e.preventDefault();
       ipc({ type: "shortcut", action: "open" });
@@ -262,8 +273,9 @@
 
   // ---------- Inicialização ----------
   buildFindBar();
-  buildThemeButton();
+  if (!SHELL) buildThemeButton();
   buildToc();
   renderExtras();
-  ipc({ type: "ready" });
+  // Na casca, quem anuncia "ready" é shell.js (depois de montar a barra e a tela inicial).
+  if (!SHELL) ipc({ type: "ready" });
 })();
