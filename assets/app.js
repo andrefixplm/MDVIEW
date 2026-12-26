@@ -143,15 +143,54 @@
       : (findState.last ? "0 / 0" : "");
   }
 
+  // Parte de cima que a barra e as abas cobrem (0 fora da casca). Um acerto não pode ficar atrás disso.
+  function headerBottom() {
+    var bottom = 0;
+    ["toolbar", "tabbar-wrap"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var r = el.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > bottom) bottom = r.bottom;
+    });
+    return bottom;
+  }
+
+  function revealHit(el) {
+    el.scrollIntoView({ block: "center" });
+    var top = headerBottom() + 12;
+    var r = el.getBoundingClientRect();
+    if (r.top < top) window.scrollBy(0, r.top - top);
+  }
+
+  function goTo(i) {
+    var n = findState.hits.length;
+    if (!n) return;
+    if (findState.idx >= 0 && findState.hits[findState.idx]) findState.hits[findState.idx].classList.remove("current");
+    findState.idx = i;
+    var cur = findState.hits[i];
+    cur.classList.add("current");
+    revealHit(cur);
+    updateCount();
+  }
+
   function step(dir, first) {
     var n = findState.hits.length;
     if (!n) return;
-    if (findState.idx >= 0 && !first) findState.hits[findState.idx].classList.remove("current");
-    findState.idx = first ? 0 : (findState.idx + dir + n) % n;
-    var cur = findState.hits[findState.idx];
-    cur.classList.add("current");
-    cur.scrollIntoView({ block: "center" });
-    updateCount();
+    goTo(first || findState.idx < 0 ? 0 : (findState.idx + dir + n) % n);
+  }
+
+  // Salto vindo do painel de busca da pasta: procura o termo e vai ao acerto de número `ordinal` (0 = primeiro).
+  // Acertos do documento e da busca na pasta nem sempre batem (sintaxe Markdown, URLs): o número é limitado ao último acerto;
+  // número inválido vai ao primeiro. Sem acerto nenhum, só abre o documento.
+  function jumpTo(q, ordinal) {
+    if (!q) return;
+    runFind(q);
+    var n = findState.hits.length;
+    if (!n) { closeFind(); return; }   // sem acerto: a barra não fica com um termo que não aparece na página
+    input.value = q;
+    bar.classList.add("open");
+    var k = Math.floor(Number(ordinal));
+    goTo(k >= 0 ? Math.min(k, n - 1) : 0);
   }
 
   function openFind() {
@@ -394,10 +433,16 @@
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onThemeMaybeChanged);
   } catch (_) { /* navegador antigo: ignora */ }
 
+  // Render de fórmulas e diagramas do documento atual. A apresentação espera por ele antes de separar os slides.
+  var pendingBody = Promise.resolve();
+
   // ---------- API usada pelo app Rust ----------
   window.mdview = {
-    // Troca só o corpo, preservando rolagem e tema.
-    setBody: function (html) {
+    closeFind: function () { if (bar) closeFind(); },
+    // Troca só o corpo, preservando rolagem e tema. `jump` ({query, ordinal}) leva ao acerto depois do render.
+    setBody: function (html, jump) {
+      // Na casca, a apresentação precisa devolver os nós ao documento antes de o corpo ser trocado.
+      if (SHELL && window.mdviewShell && typeof window.mdviewShell.beforeBody === "function") window.mdviewShell.beforeBody();
       var y = window.scrollY;
       var seq = ++docSeq;
       var article = document.querySelector(".markdown-body");
@@ -407,10 +452,14 @@
       buildToc();
       window.scrollTo(0, y);
       // Fórmulas e diagramas podem esperar a lib: a busca roda depois, sobre o texto já desenhado.
-      renderExtras(seq).then(function () {
-        if (seq === docSeq && findState.last) runFind(findState.last);
+      pendingBody = renderExtras(seq).then(function () {
+        if (seq !== docSeq) return;
+        if (jump && jump.query) jumpTo(String(jump.query), jump.ordinal);
+        else if (findState.last) runFind(findState.last);
       });
     },
+    // Promise que termina quando o documento atual está desenhado (fórmulas e diagramas incluídos).
+    ready: function () { return pendingBody; },
     openFind: openFind,
     buildToc: buildToc,
     prepareForPrint: prepareForPrint
@@ -418,7 +467,10 @@
 
   // ---------- Atalhos ----------
   document.addEventListener("keydown", function (e) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    // Na casca, painéis abertos (busca na pasta, apresentação) ficam com o teclado: o documento não responde.
+    if (SHELL && window.mdviewShell && typeof window.mdviewShell.busy === "function" && window.mdviewShell.busy()) return;
+    // Ctrl+Shift+F é a busca na pasta (shell.js); só o Ctrl+F sem Shift abre a busca no documento.
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       openFind();
     }

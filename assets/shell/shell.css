@@ -216,20 +216,43 @@ body.shell.no-tabs { --tabbar-h: 0px; }
 @media (max-width: 1239px) {
   .tb-btn .lbl { display: none; }
 }
-/* Exportar e Imprimir: o texto completo só cabe a partir de 1440 px; antes, só o ícone (com título e nome acessível). */
+/* Exportar, Imprimir, Buscar, Apresentar e Tema: o texto completo só cabe a partir de 1440 px; antes, só o ícone
+   (com título e nome acessível). Sem isso, o botão de café sai da tela em 1366 px. */
 @media (max-width: 1439px) {
   #btn-export .lbl,
-  #btn-print .lbl { display: none; }
+  #btn-print .lbl,
+  #btn-search .lbl,
+  #btn-present .lbl,
+  #btn-theme .lbl { display: none; }
 }
-@media (max-width: 879px) {
+/* Ordem em que a barra abre mão de cada coisa (o café sempre fica): nome da marca, depois o logo, depois o texto do café. */
+@media (max-width: 1023px) {
   .brand-name { display: none; }
 }
-@media (max-width: 559px) {
-  .toolbar { gap: 4px; padding: 0 var(--space-2); }
+@media (max-width: 879px) {
+  /* Abaixo de 880 px a barra aperta o espaço entre os botões. */
+  .toolbar { gap: 4px; }
   .tb-btn { min-width: 32px; padding: 0 6px; }
+}
+@media (max-width: 799px) {
+  .brand-logo { display: none; }
+}
+@media (max-width: 767px) {
+  .coffee-txt { display: none; }
+}
+@media (max-width: 559px) {
+  .toolbar { gap: 2px; padding: 0 var(--space-2); }
+  .tb-btn { min-width: 30px; padding: 0 4px; }
+  .brand { margin-right: 0; }
+  .menu-wrap .caret { display: none; }   /* Recentes só com o ícone: cabe a barra com o café até ~430 px */
   .brand-logo { display: none; }
   .tb-btn.coffee { padding: 0 var(--space-2); }
   .coffee-txt { display: none; }
+}
+
+/* Janela mínima (420 px): o café fica; o que tem atalho de teclado sai da barra. */
+@media (max-width: 479px) {
+  #btn-export, #btn-print, #btn-present { display: none; }
 }
 
 /* ---------- Faixa de abas ---------- */
@@ -378,7 +401,8 @@ body.shell.no-tabs .tabbar-wrap { display: none; }
     visibility: hidden;
     transition: transform 200ms ease, visibility 200ms ease;
   }
-  body.shell.tree-pref .tree { transform: none; visibility: visible; }
+  /* Gaveta abaixo de 900 px: aberta só pela sessão (body.tree-drawer), nunca pela preferência treeOpen. */
+  body.shell.tree-drawer .tree { transform: none; visibility: visible; }
 }
 
 .tree-head {
@@ -892,16 +916,6 @@ kbd {
   white-space: nowrap;
 }
 
-.soon {
-  display: inline-block;
-  padding: 0 8px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .lang-row {
   display: flex;
   flex-wrap: wrap;
@@ -926,6 +940,186 @@ kbd {
   font-weight: 600;
 }
 .seg:disabled { opacity: 0.45; }
+
+/* ---------- Busca na pasta (Ctrl+Shift+F) ---------- */
+.search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.35);
+}
+.search-panel {
+  position: fixed;
+  top: calc(var(--chrome-h) + var(--space-3));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 71;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--chrome-h) - var(--space-5));
+  padding: var(--space-4);
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+.search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.search-head h2 {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 18px;
+  font-weight: 600;
+  border: 0;
+  padding: 0;
+}
+.search-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: 16px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.search-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.search-status {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.search-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.search-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.search-item.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.sr-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.sr-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.sr-meta {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sr-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--muted);
+}
+.search-item.active .sr-snippet { color: var(--fg); }
+.search-item mark {
+  background: var(--mark-bg);
+  color: var(--mark-fg);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* ---------- Apresentação (F5): um slide por vez, texto grande, tema atual ---------- */
+body.shell.presenting { overflow: hidden; }
+.present {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: clamp(18px, 2.3vw, 30px);
+  line-height: 1.5;
+}
+.present:focus { outline: none; }
+.present-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: clamp(24px, 6vh, 72px) clamp(24px, 7vw, 120px) 80px;
+}
+/* margin: auto centraliza o slide quando cabe e não corta o topo quando é mais alto que a tela (aí rola). */
+.present-slide { width: 100%; max-width: 1180px; margin: auto; }
+.present .present-body { max-width: none; margin: 0; padding: 0; }
+.present .present-body > :first-child { margin-top: 0; }
+.present .present-body h1 { font-size: 1.55em; }
+.present .present-body h2 { font-size: 1.3em; }
+.present .present-body h3 { font-size: 1.12em; }
+.present .present-body table { font-size: 0.8em; }
+.present-bar {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 2px 4px 2px 14px;
+  font-size: 14px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-sm);
+}
+.present-count {
+  min-width: 4.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--fg);
+}
+.present-x {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.present-x:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
 
 /* ---------- Movimento reduzido ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -957,6 +1151,9 @@ kbd {
   .about,
   .findbar,
   .tab-new,
+  .search-panel,
+  .search-backdrop,
+  .present,
   dialog { display: none !important; }
   .shell-body,
   .content { display: block !important; flex: none; min-height: 0; }

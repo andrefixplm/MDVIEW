@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,6 +63,9 @@ pub struct App {
     tree_watched: Option<PathBuf>,
     /// Há um aviso de árvore agendado e ainda não processado (evita avisos em rajada).
     tree_pending: Arc<AtomicBool>,
+    /// Número da última busca pedida. Buscas de número menor são canceladas e suas respostas
+    /// descartadas: só a busca mais recente chega à página.
+    search_gen: Arc<AtomicU64>,
 }
 
 impl App {
@@ -127,6 +130,7 @@ impl App {
             tree_watcher: None,
             tree_watched: None,
             tree_pending: Arc::new(AtomicBool::new(false)),
+            search_gen: Arc::new(AtomicU64::new(0)),
         };
         if args.is_empty() {
             app.restore_session();
@@ -293,13 +297,14 @@ impl App {
                 }
             }
             "export" => self.export(),
-            // Busca na pasta entra na fase 5 do plano.
+            "search" => self.cmd_search(msg),
             _ => {}
         }
         false
     }
 
-    /// `openPath`: abre um `.md`/`.markdown` existente, em aba nova se pedido.
+    /// `openPath`: abre um `.md`/`.markdown` existente, em aba nova se pedido. O `jump` vai no
+    /// `onDoc` que `apply_tabs` manda sempre, inclusive quando o arquivo já era a aba ativa.
     fn cmd_open_path(&mut self, msg: &Value) {
         let Some(raw) = msg["path"].as_str() else { return };
         let path = clean(Path::new(raw));
@@ -308,9 +313,36 @@ impl App {
             return;
         }
         let new_tab = msg["newTab"].as_bool().unwrap_or(false);
-        let jump = msg.get("jump").filter(|j| !j.is_null()).cloned();
+        let jump = jump_from(msg);
         self.open_file(path, new_tab);
         self.apply_tabs(jump);
+    }
+
+    /// `search`: busca na raiz da árvore (ou na pasta que a árvore usaria). A busca roda em
+    /// segundo plano e a resposta volta por `UserEvent::SearchDone`, então a janela não trava.
+    /// Cada pedido novo cancela o anterior.
+    fn cmd_search(&mut self, msg: &Value) {
+        let query = msg["query"].as_str().unwrap_or_default().to_string();
+        let seq = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let Some(root) = files::next_root(self.tree_root.as_deref(), self.active_path()) else {
+            self.call("onSearch", &files::SearchResult::empty(&query).to_json());
+            return;
+        };
+        let generation = Arc::clone(&self.search_gen);
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let cancelled = || generation.load(Ordering::SeqCst) != seq;
+            let result = files::search(&root, &query, &cancelled);
+            let _ = proxy.send_event(UserEvent::SearchDone { seq, result });
+        });
+    }
+
+    /// Resposta de uma busca de segundo plano. Se outra busca foi pedida depois, descarta.
+    pub fn search_done(&self, seq: u64, result: &files::SearchResult) {
+        if seq != self.search_gen.load(Ordering::SeqCst) {
+            return;
+        }
+        self.call("onSearch", &result.to_json());
     }
 
     /// Diálogo nativo com vários arquivos Markdown.
@@ -729,6 +761,14 @@ fn external_allowed(href: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
 }
 
+/// `jump` de `openPath`, normalizado para `{query, ordinal}`. Sem consulta não há salto (`None`).
+/// `ordinal` ausente ou inválido vira 0.
+fn jump_from(msg: &Value) -> Option<Value> {
+    let query = msg["jump"]["query"].as_str().filter(|q| !q.is_empty())?;
+    let ordinal = msg["jump"]["ordinal"].as_u64().unwrap_or(0);
+    Some(json!({"query": query, "ordinal": ordinal}))
+}
+
 /// Ícone da janela (barra de tarefas e Alt+Tab): RGBA 64x64 gerado em `assets/icon` e embutido.
 fn window_icon() -> Option<Icon> {
     let rgba = include_bytes!("../../../assets/icon/window-64.rgba").to_vec();
@@ -802,6 +842,21 @@ mod tests {
         )));
         assert!(!changes_tree_list(&event_at(EventKind::Create(CreateKind::File), "C:/docs/imagem.png")));
         assert!(!changes_tree_list(&event_at(EventKind::Remove(RemoveKind::File), "C:/docs/obj.o")));
+    }
+
+    #[test]
+    fn open_path_jump_is_normalized() {
+        assert_eq!(
+            jump_from(&json!({"jump": {"query": "nota", "ordinal": 2}})),
+            Some(json!({"query": "nota", "ordinal": 2}))
+        );
+        assert_eq!(
+            jump_from(&json!({"jump": {"query": "nota"}})),
+            Some(json!({"query": "nota", "ordinal": 0}))
+        );
+        assert_eq!(jump_from(&json!({"jump": {"query": ""}})), None);
+        assert_eq!(jump_from(&json!({"jump": null})), None);
+        assert_eq!(jump_from(&json!({"path": "a.md"})), None);
     }
 
     #[test]

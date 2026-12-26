@@ -77,7 +77,6 @@
       sc_print: "Imprimir ou salvar em PDF",
       sc_present: "Apresentação",
       sc_help: "Esta ajuda",
-      soon: "em breve",
       linksTitle: "Links",
       linkCoffee: "Apoiar com um café ↗",
       linkYt: "Canal no YouTube: @INOVEWARE ↗",
@@ -90,7 +89,28 @@
       exportTitle: "Exportar HTML (Ctrl+E)",
       printLabel: "Imprimir / PDF",
       printTitle: "Imprimir ou salvar em PDF (Ctrl+P)",
-      presentSoon: "Apresentação: em breve (F5).",
+      searchBtnTitle: "Buscar na pasta (Ctrl+Shift+F)",
+      searchLabel: "Buscar",
+      searchTitle: "Buscar na pasta",
+      searchPlaceholder: "Buscar nos arquivos .md da pasta",
+      searchClose: "Fechar busca (Esc)",
+      searchResults: "Resultados da busca",
+      searchHint: "Digite para buscar em todos os arquivos .md da pasta.",
+      searchBusy: "Buscando…",
+      searchNone: "Nenhum resultado para “{q}”.",
+      searchCountOne: "1 resultado",
+      searchCountMany: "{n} resultados",
+      searchTruncated: "Só os primeiros resultados aparecem: refine a busca para ver outros.",
+      searchLine: "linha {n}",
+      searchNoFolder: "Abra um arquivo ou uma pasta para buscar.",
+      presentBtnTitle: "Apresentação (F5)",
+      presentLabel: "Apresentar",
+      presentTitle: "Apresentação",
+      presentHint: "Esc sai",
+      presentClose: "Sair da apresentação (Esc)",
+      presentNoDoc: "Abra um documento para apresentar.",
+      presentEmpty: "Este documento não tem conteúdo para apresentar.",
+      presentEnded: "Apresentação encerrada: o documento mudou.",
       libsFail: "Não foi possível carregar o desenho de fórmulas e diagramas. O texto original continua visível."
     },
     en: {
@@ -165,7 +185,6 @@
       sc_print: "Print or save as PDF",
       sc_present: "Presentation",
       sc_help: "This help",
-      soon: "coming soon",
       linksTitle: "Links",
       linkCoffee: "Buy me a coffee ↗",
       linkYt: "YouTube channel: @INOVEWARE ↗",
@@ -178,7 +197,28 @@
       exportTitle: "Export HTML (Ctrl+E)",
       printLabel: "Print / PDF",
       printTitle: "Print or save as PDF (Ctrl+P)",
-      presentSoon: "Presentation: coming soon (F5).",
+      searchBtnTitle: "Search folder (Ctrl+Shift+F)",
+      searchLabel: "Search",
+      searchTitle: "Search folder",
+      searchPlaceholder: "Search the .md files in the folder",
+      searchClose: "Close search (Esc)",
+      searchResults: "Search results",
+      searchHint: "Type to search every .md file in the folder.",
+      searchBusy: "Searching…",
+      searchNone: "No results for “{q}”.",
+      searchCountOne: "1 result",
+      searchCountMany: "{n} results",
+      searchTruncated: "Only the first results are shown. Refine the search to see more.",
+      searchLine: "line {n}",
+      searchNoFolder: "Open a file or a folder to search.",
+      presentBtnTitle: "Presentation (F5)",
+      presentLabel: "Present",
+      presentTitle: "Presentation",
+      presentHint: "Esc exits",
+      presentClose: "Exit presentation (Esc)",
+      presentNoDoc: "Open a document to present.",
+      presentEmpty: "This document has no content to present.",
+      presentEnded: "Presentation ended: the document changed.",
       libsFail: "Could not load the formula and diagram engine. The original text stays visible."
     }
   };
@@ -209,6 +249,14 @@
   var dlg = null;
   var E = {};              // elementos da casca, preenchidos em init()
   var libFailShown = false;  // o aviso de falha das libs (KaTeX/Mermaid) aparece uma vez por sessão
+  var treeDrawer = false;    // árvore como gaveta abaixo de 900 px (local da sessão: não grava a preferência treeOpen)
+  var searchOpen = false;    // painel Buscar na pasta
+  var searchTimer = null;    // debounce de 250 ms antes de pedir a busca
+  var searchItems = [];      // resultados mostrados: {path, rel, line, snippet, ordinal, query}
+  var searchActive = -1;     // resultado destacado (teclado ou mouse)
+  var searchPrev = null;     // foco de antes do painel, para devolver ao fechar
+  var pres = null;           // apresentação em curso (ver openPresent)
+  var presentPending = false; // esperando o documento terminar de desenhar (fórmulas e diagramas)
 
   function $(id) { return document.getElementById(id); }
 
@@ -238,7 +286,12 @@
   }
   function tocHasHeads() { return !!E.toc && E.toc.classList.contains("has-items"); }
   function overlayOn() {
-    return (tocDrawer && mqToc.matches) || (!!prefs().treeOpen && mqTree.matches);
+    return (tocDrawer && mqToc.matches) || (treeDrawer && mqTree.matches);
+  }
+
+  // Buscar na pasta: vale com um documento aberto (a busca usa a pasta dele) ou com uma pasta na árvore.
+  function searchEnabled() {
+    return !onWelcome() || !!(state && state.tree);
   }
 
   function svgIcon(d, cls) {
@@ -281,6 +334,9 @@
     document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
     });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
     document.querySelectorAll("[data-lang]").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-lang") === lang));
     });
@@ -303,6 +359,7 @@
     body.classList.toggle("tree-pref", !!pf.treeOpen);
     body.classList.toggle("toc-pref", !!pf.tocOpen);
     body.classList.toggle("toc-drawer", tocDrawer && mqToc.matches);
+    body.classList.toggle("tree-drawer", treeDrawer && mqTree.matches);
     body.classList.toggle("overlay-on", overlayOn());
 
     $("btn-back").disabled = !s.canBack;
@@ -319,9 +376,12 @@
 
     E.btnToc.disabled = welcome || !tocHasHeads();
     E.btnToc.setAttribute("aria-pressed", String(mqToc.matches ? tocDrawer : !!pf.tocOpen));
-    E.btnTree.setAttribute("aria-pressed", String(!!pf.treeOpen));
+    E.btnTree.setAttribute("aria-pressed", String(mqTree.matches ? treeDrawer : !!pf.treeOpen));
     E.btnExport.disabled = welcome;
     E.btnPrint.disabled = welcome;
+    E.btnSearch.disabled = !searchEnabled();
+    E.btnPresent.disabled = welcome;
+    if (searchOpen && !searchEnabled()) closeSearch(false);
   }
 
   // ---------- Exportar e imprimir ----------
@@ -735,7 +795,7 @@
       }
       btn.addEventListener("click", function () {
         cmd("openPath", { path: root + "\\" + f.rel.split("/").join("\\"), newTab: true });
-        if (mqTree.matches) cmd("setPref", { key: "treeOpen", value: false });   // gaveta fecha ao escolher
+        if (mqTree.matches) closeTreeDrawer();   // gaveta fecha ao escolher (local: a preferência fica como está)
       });
       li.appendChild(btn);
       ul.appendChild(li);
@@ -818,6 +878,9 @@
 
   function onDoc(d) {
     d = d || {};
+    leavePresent(true);   // documento novo, ou o mesmo recarregado: a apresentação não sobrevive a isso
+    // A busca no documento pertence à aba: trocar de aba a fecha.
+    if (current && current.tabId !== d.tabId && !d.jump && window.mdview) window.mdview.closeFind();
     // Guarda a rolagem da página que sai, para voltar a ela depois.
     if (current && current.path) {
       memo[current.tabId] = { path: current.path, y: window.scrollY };
@@ -829,7 +892,7 @@
       showWelcome();
     } else {
       showDoc();
-      if (window.mdview) window.mdview.setBody(d.html || "");
+      if (window.mdview) window.mdview.setBody(d.html || "", d.jump || null);
       if (!d.reload) {   // live reload: setBody já mantém a rolagem
         var m = memo[d.tabId];
         window.scrollTo(0, m && m.path === d.path ? m.y : 0);
@@ -839,8 +902,24 @@
     updateChrome();
   }
 
-  // Busca na pasta chega na fase 5; até lá o Rust não envia resultados.
-  function onSearch(r) {}
+  // Resultados da busca na pasta (pedidos por cmd "search"). Resposta de uma busca que já não é a do campo é descartada.
+  function onSearch(r) {
+    if (!searchOpen) return;
+    r = r || {};
+    var q = String(r.query || "");
+    if (q !== searchQuery()) return;
+    searchItems = (Array.isArray(r.results) ? r.results : []).map(function (h) {
+      return {
+        path: String(h.path || ""),
+        rel: String(h.rel || ""),
+        line: h.line != null ? String(h.line) : "",
+        snippet: String(h.snippet || ""),
+        ordinal: Number(h.ordinal) || 0,
+        query: q
+      };
+    }).filter(function (it) { return it.path !== ""; });
+    renderSearch(q, !!r.truncated);
+  }
 
   function toast(msg) {
     var el = $("toast");
@@ -922,7 +1001,11 @@
     toast: toast,
     onBlockedLink: onBlockedLink,
     dragState: dragState,
-    ensureLibs: ensureLibs
+    ensureLibs: ensureLibs,
+    // app.js consulta: com painel ou apresentação abertos, o documento não responde aos atalhos.
+    busy: function () { return searchOpen || !!pres || presentPending; },
+    // app.js avisa antes de trocar o corpo: a apresentação devolve os nós ao documento antes.
+    beforeBody: function () { leavePresent(true); }
   };
 
   // ---------- Índice e árvore: alternar, fechar ----------
@@ -938,8 +1021,24 @@
     }
   }
 
+  // Abaixo de 900 px a árvore é gaveta da sessão: abre só por clique ou Ctrl+B, e fechar não grava nada.
+  // Acima de 900 px, a árvore segue a preferência salva (treeOpen), como antes.
   function toggleTree() {
-    cmd("setPref", { key: "treeOpen", value: !prefs().treeOpen });
+    if (mqTree.matches) {
+      treeDrawer = !treeDrawer;
+      updateChrome();
+    } else {
+      cmd("setPref", { key: "treeOpen", value: !prefs().treeOpen });
+    }
+  }
+
+  function closeTreeDrawer() {
+    if (!treeDrawer) return;
+    treeDrawer = false;
+    // Se o foco estava dentro da gaveta, que some, volta ao botão Arquivos.
+    var a = document.activeElement;
+    if (a && E.tree && E.tree.contains(a)) E.btnTree.focus({ preventScroll: true });
+    updateChrome();
   }
 
   function toggleFav() {
@@ -949,7 +1048,7 @@
   // Esc e clique no véu: fecha a gaveta do índice e, se estiver aberta em tela estreita, a da árvore.
   function closeOverlays() {
     tocDrawer = false;
-    if (mqTree.matches && prefs().treeOpen) cmd("setPref", { key: "treeOpen", value: false });
+    treeDrawer = false;   // gavetas locais: fechar não mexe na preferência salva
     updateChrome();
   }
 
@@ -974,6 +1073,7 @@
 
   // ---------- Atalhos da casca ----------
   function onKey(e) {
+    if (searchOpen) return;   // com o painel de busca aberto, as teclas são dele (onSearchPanelKey)
     if (e.key === "Escape") {
       if (dlg.open) { e.preventDefault(); closeAbout(); return; }
       if (menuOpen) { e.preventDefault(); closeRecentMenu(true); return; }
@@ -988,10 +1088,10 @@
       openAbout();
       return;
     }
-    // F5 não recarrega a página (a apresentação chega depois). Ctrl+R, Ctrl+E e Ctrl+P são da casca, não do navegador.
+    // F5 inicia a apresentação e não recarrega a página. Ctrl+R, Ctrl+E e Ctrl+P são da casca, não do navegador.
     if (e.key === "F5") {
       e.preventDefault();
-      if (!dlg.open) toast(t("presentSoon"));
+      if (!dlg.open) startPresent();
       return;
     }
     var ck = (e.ctrlKey || e.metaKey) ? String(e.key).toLowerCase() : "";
@@ -1005,6 +1105,11 @@
     }
     if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); cmd("back"); return; }
     if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); cmd("forward"); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
       var k = e.key.toLowerCase();
@@ -1044,6 +1149,335 @@
     else mq.addListener(fn);
   }
 
+  // ---------- Busca na pasta (Ctrl+Shift+F) ----------
+  function searchQuery() { return E.searchInput.value.trim(); }
+  function setSearchStatus(text) { E.searchStatus.textContent = text || ""; }
+
+  // Trecho com o termo em destaque: só nós de texto e <mark>, nunca innerHTML.
+  function appendHighlighted(parent, text, q) {
+    var low = text.toLowerCase(), needle = q.toLowerCase();
+    // Se a caixa-alta/baixa mudar o tamanho do texto, não há como alinhar o destaque: mostra sem realce.
+    if (!needle || low.length !== text.length || needle.length !== q.length) {
+      parent.appendChild(document.createTextNode(text));
+      return;
+    }
+    var pos = 0, i;
+    while ((i = low.indexOf(needle, pos)) !== -1) {
+      if (i > pos) parent.appendChild(document.createTextNode(text.slice(pos, i)));
+      var m = document.createElement("mark");
+      m.textContent = text.slice(i, i + needle.length);
+      parent.appendChild(m);
+      pos = i + needle.length;
+    }
+    if (pos < text.length) parent.appendChild(document.createTextNode(text.slice(pos)));
+  }
+
+  function setSearchActive(i, reveal) {
+    var items = E.searchList.children;
+    if (searchActive >= 0 && items[searchActive]) {
+      items[searchActive].setAttribute("aria-selected", "false");
+      items[searchActive].classList.remove("active");
+    }
+    searchActive = i >= 0 && i < items.length ? i : -1;
+    if (searchActive < 0) { E.searchInput.removeAttribute("aria-activedescendant"); return; }
+    var li = items[searchActive];
+    li.setAttribute("aria-selected", "true");
+    li.classList.add("active");
+    E.searchInput.setAttribute("aria-activedescendant", li.id);
+    if (reveal) li.scrollIntoView({ block: "nearest" });
+  }
+
+  function clearSearchList() {
+    searchItems = [];
+    searchActive = -1;
+    E.searchList.textContent = "";
+    E.searchList.hidden = true;
+    E.searchInput.setAttribute("aria-expanded", "false");
+    E.searchInput.removeAttribute("aria-activedescendant");
+  }
+
+  function renderSearch(q, truncated) {
+    E.searchList.textContent = "";
+    searchActive = -1;
+    if (!searchItems.length) {
+      E.searchList.hidden = true;
+      E.searchInput.setAttribute("aria-expanded", "false");
+      E.searchInput.removeAttribute("aria-activedescendant");
+      setSearchStatus(t("searchNone").replace("{q}", function () { return q; }));
+      return;
+    }
+    searchItems.forEach(function (it, i) {
+      var li = document.createElement("li");
+      li.className = "search-item";
+      li.id = "search-opt-" + i;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", "false");
+      li.addEventListener("mousedown", function (e) { e.preventDefault(); });   // o foco continua no campo
+      li.addEventListener("mousemove", function () { if (searchActive !== i) setSearchActive(i, false); });
+      li.addEventListener("click", function () { openSearchItem(i); });
+
+      var head = document.createElement("span");
+      head.className = "sr-head";
+      var path = document.createElement("span");
+      path.className = "sr-path";
+      path.textContent = it.rel || it.path;
+      path.title = it.path;
+      var meta = document.createElement("span");
+      meta.className = "sr-meta";
+      meta.textContent = t("searchLine").replace("{n}", function () { return it.line; });
+      head.appendChild(path);
+      head.appendChild(meta);
+
+      var snip = document.createElement("span");
+      snip.className = "sr-snippet";
+      appendHighlighted(snip, it.snippet, q);
+
+      li.appendChild(head);
+      li.appendChild(snip);
+      E.searchList.appendChild(li);
+    });
+    E.searchList.hidden = false;
+    E.searchInput.setAttribute("aria-expanded", "true");
+    var n = searchItems.length;
+    var msg = n === 1 ? t("searchCountOne") : t("searchCountMany").replace("{n}", function () { return String(n); });
+    if (truncated) msg += ". " + t("searchTruncated");
+    setSearchStatus(msg);
+    setSearchActive(0, false);
+  }
+
+  // Digitou: limpa a lista e espera 250 ms de pausa antes de pedir a busca ao Rust.
+  function scheduleSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    clearSearchList();
+    var q = searchQuery();
+    if (!q) { setSearchStatus(t("searchHint")); return; }
+    setSearchStatus(t("searchBusy"));
+    searchTimer = setTimeout(function () {
+      searchTimer = null;
+      cmd("search", { query: q });
+    }, 250);
+  }
+
+  function openSearch() {
+    if (searchOpen || pres || presentPending || dlg.open) return;
+    if (!searchEnabled()) { toast(t("searchNoFolder")); return; }
+    closeRecentMenu(false);
+    searchPrev = document.activeElement;
+    searchOpen = true;
+    E.searchBackdrop.hidden = false;
+    E.searchPanel.hidden = false;
+    E.searchInput.value = "";
+    scheduleSearch();
+    E.searchInput.focus();
+  }
+
+  function closeSearch(restore) {
+    if (!searchOpen) return;
+    var hadFocus = E.searchPanel.contains(document.activeElement);
+    searchOpen = false;
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    E.searchPanel.hidden = true;
+    E.searchBackdrop.hidden = true;
+    E.searchInput.value = "";
+    clearSearchList();
+    setSearchStatus("");
+    var back = searchPrev;
+    searchPrev = null;
+    if (restore && back && back !== document.body && typeof back.focus === "function" && document.contains(back)) {
+      back.focus({ preventScroll: true });
+    } else if (hadFocus && document.activeElement && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();   // sem foco anterior: o campo escondido não fica com o foco
+    }
+  }
+
+  // Abre o resultado i no documento: nova aba, com o salto para o termo (app.js leva ao acerto).
+  function openSearchItem(i) {
+    var it = searchItems[i];
+    if (!it) return;
+    closeSearch(true);
+    cmd("openPath", { path: it.path, newTab: true, jump: { query: it.query, ordinal: it.ordinal } });
+  }
+
+  // Teclas do painel: setas escolhem, Enter abre, Esc fecha, Tab alterna entre o campo e o botão de fechar.
+  function onSearchPanelKey(e) {
+    e.stopPropagation();   // as teclas do painel não chegam aos atalhos da casca nem ao documento
+    var k = e.key;
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && k.toLowerCase() === "f") {
+      e.preventDefault();
+      E.searchInput.focus();
+      E.searchInput.select();
+    } else if (k === "Escape") {
+      e.preventDefault();
+      closeSearch(true);
+    } else if (k === "ArrowDown") {
+      e.preventDefault();
+      if (searchItems.length) setSearchActive(Math.min(searchActive + 1, searchItems.length - 1), true);
+    } else if (k === "ArrowUp") {
+      e.preventDefault();
+      if (searchItems.length) setSearchActive(Math.max(searchActive - 1, 0), true);
+    } else if (k === "Enter") {
+      e.preventDefault();
+      if (searchItems.length) openSearchItem(searchActive >= 0 ? searchActive : 0);
+    } else if (k === "Tab") {
+      e.preventDefault();
+      if (document.activeElement === E.searchInput) E.searchClose.focus();
+      else E.searchInput.focus();
+    }
+  }
+
+  // ---------- Apresentação (F5): o documento vira um slide por vez ----------
+  // Os nós do documento são movidos para os slides e devolvidos ao sair. Clonar um SVG do Mermaid
+  // duplicaria os ids dele (e as setas quebrariam), por isso ninguém é clonado: o desenho fica como está.
+  var MEDIA_SEL = "img, svg, table, hr, .katex, .mermaid-diagram";
+
+  function isTag(n, tag) { return n.nodeType === 1 && n.tagName === tag; }
+
+  // Tem conteúdo? Texto, imagem, tabela, fórmula ou diagrama. Espaço entre blocos não conta.
+  function hasContent(n) {
+    if (n.nodeType === 3) return n.nodeValue.trim() !== "";
+    if (n.nodeType !== 1) return false;
+    if (n.matches(MEDIA_SEL) || n.querySelector(MEDIA_SEL)) return true;
+    return n.textContent.trim() !== "";
+  }
+
+  // Parte os nós do topo: em cada <hr> (que vira separador e sai do slide); sem <hr>, antes de cada h1 e h2.
+  // Cada parte é {nodes, sep}. O separador volta ao documento logo depois dos nós da parte.
+  function splitSlides(kids) {
+    var useHr = kids.some(function (n) { return isTag(n, "HR"); });
+    var parts = [], cur = [];
+    kids.forEach(function (n) {
+      if (useHr) {
+        if (isTag(n, "HR")) { parts.push({ nodes: cur, sep: n }); cur = []; }
+        else cur.push(n);
+      } else {
+        if ((isTag(n, "H1") || isTag(n, "H2")) && cur.length) { parts.push({ nodes: cur, sep: null }); cur = []; }
+        cur.push(n);
+      }
+    });
+    parts.push({ nodes: cur, sep: null });
+    return parts;
+  }
+
+  // Devolve os nós ao documento, na ordem original. Usa o que está no slide agora (o Mermaid pode ter trocado um bloco
+  // de código pelo desenho enquanto o slide existia); parte vazia não tem slide e volta do que foi guardado.
+  function restoreParts(parts, art) {
+    parts.forEach(function (p) {
+      var src = p.el ? Array.prototype.slice.call(p.el.childNodes) : p.nodes;
+      src.forEach(function (n) { art.appendChild(n); });
+      if (p.sep) art.appendChild(p.sep);
+    });
+  }
+
+  function showSlide(i) {
+    if (!pres) return;
+    var n = pres.slides.length;
+    pres.index = Math.max(0, Math.min(n - 1, i));
+    pres.slides.forEach(function (p, k) { p.el.parentNode.hidden = k !== pres.index; });
+    E.presentStage.scrollTop = 0;
+    E.presentCount.textContent = (pres.index + 1) + " / " + n;
+  }
+
+  // Pede a apresentação. Espera o documento terminar de desenhar (fórmulas e diagramas), senão os slides saem sem eles.
+  function startPresent() {
+    if (pres || presentPending || searchOpen || dlg.open) return;
+    if (onWelcome()) { toast(t("presentNoDoc")); return; }
+    presentPending = true;
+    var ready = window.mdview && typeof window.mdview.ready === "function" ? window.mdview.ready() : null;
+    Promise.resolve(ready).catch(function () { /* sem render: apresenta o que há */ }).then(function () {
+      presentPending = false;
+      if (!pres && !searchOpen && !dlg.open && !onWelcome()) openPresent();
+    });
+  }
+
+  function openPresent() {
+    // O primeiro .markdown-body é o do documento: o da apresentação fica no fim da página.
+    var art = document.querySelector(".markdown-body");
+    if (!art) return;
+    var parts = splitSlides(Array.prototype.slice.call(art.childNodes));
+    var live = [];
+    parts.forEach(function (p) {
+      p.empty = !p.nodes.some(hasContent);
+      if (p.empty) {
+        p.nodes.forEach(function (n) { E.presentStash.appendChild(n); });   // sem slide: fica guardado
+      } else {
+        var body = document.createElement("article");
+        body.className = "markdown-body present-body";
+        p.nodes.forEach(function (n) { body.appendChild(n); });
+        var sec = document.createElement("section");
+        sec.className = "present-slide";
+        sec.appendChild(body);
+        E.presentStage.appendChild(sec);
+        p.el = body;
+        live.push(p);
+      }
+      if (p.sep) E.presentStash.appendChild(p.sep);
+    });
+    if (!live.length) {
+      restoreParts(parts, art);
+      toast(t("presentEmpty"));
+      return;
+    }
+    pres = { art: art, parts: parts, slides: live, index: 0, y: window.scrollY, focus: document.activeElement, fsOn: false };
+    E.present.hidden = false;
+    document.body.classList.add("presenting");
+    showSlide(0);
+    try {
+      var rq = E.present.requestFullscreen ? E.present.requestFullscreen() : null;
+      if (rq && typeof rq.catch === "function") rq.catch(function () { /* sem tela cheia: segue em janela */ });
+    } catch (_) { /* sem tela cheia: segue em janela */ }
+    E.present.focus({ preventScroll: true });
+  }
+
+  // Sai da apresentação e devolve o documento como estava: mesma ordem, mesmos desenhos.
+  function leavePresent(notify) {
+    if (!pres) return;
+    var st = pres;
+    pres = null;
+    restoreParts(st.parts, st.art);
+    E.presentStage.textContent = "";
+    E.present.hidden = true;
+    document.body.classList.remove("presenting");
+    if (document.fullscreenElement) {
+      try {
+        var ex = document.exitFullscreen();
+        if (ex && typeof ex.catch === "function") ex.catch(function () {});
+      } catch (_) { /* segue */ }
+    }
+    window.scrollTo(0, st.y);
+    var f = st.focus;
+    if (f && typeof f.focus === "function" && document.contains(f)) f.focus({ preventScroll: true });
+    if (notify) toast(t("presentEnded"));
+  }
+
+  // Enquanto apresenta, nenhum atalho da casca nem do documento responde: a captura para tudo aqui.
+  function onPresentKey(e) {
+    if (!pres) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var k = e.key;
+    if (k === "Escape") leavePresent(false);
+    else if (k === "ArrowRight" || k === "PageDown" || k === " " || k === "Enter") showSlide(pres.index + 1);
+    else if (k === "ArrowLeft" || k === "PageUp" || k === "Backspace") showSlide(pres.index - 1);
+    else if (k === "Home") showSlide(0);
+    else if (k === "End") showSlide(pres.slides.length - 1);
+  }
+
+  function onPresentClick(e) {
+    if (!pres || e.button !== 0) return;
+    if (e.target.closest && e.target.closest("#present-x")) { leavePresent(false); return; }
+    if (e.target.closest && e.target.closest("a")) return;   // link: a página trata
+    showSlide(pres.index + 1);
+  }
+
+  // Esc na tela cheia também encerra a apresentação (o navegador pode consumir a tecla).
+  function onFullscreenChange() {
+    if (!pres) return;
+    if (document.fullscreenElement === E.present) pres.fsOn = true;
+    else if (pres.fsOn) leavePresent(false);
+  }
+
   // ---------- Ligação dos controles ----------
   function wire() {
     $("btn-open").addEventListener("click", function () { cmd("openDialog"); });
@@ -1072,6 +1506,14 @@
     E.btnTree.addEventListener("click", toggleTree);
     E.btnExport.addEventListener("click", exportDocument);
     E.btnPrint.addEventListener("click", printDocument);
+    E.btnSearch.addEventListener("click", openSearch);
+    E.btnPresent.addEventListener("click", startPresent);
+
+    E.searchInput.addEventListener("input", scheduleSearch);
+    E.searchPanel.addEventListener("keydown", onSearchPanelKey);
+    E.searchClose.addEventListener("click", function () { closeSearch(true); });
+    E.searchBackdrop.addEventListener("click", function () { closeSearch(true); });
+    E.present.addEventListener("click", onPresentClick);
     $("btn-theme").addEventListener("click", function () {
       var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
       cmd("setPref", { key: "theme", value: next });
@@ -1083,7 +1525,10 @@
 
     E.treeOpen.addEventListener("click", function () { cmd("openFolderDialog"); });
     E.treeEmptyOpen.addEventListener("click", function () { cmd("openFolderDialog"); });
-    E.treeHide.addEventListener("click", function () { cmd("setPref", { key: "treeOpen", value: false }); });
+    E.treeHide.addEventListener("click", function () {
+      if (mqTree.matches) closeTreeDrawer();
+      else cmd("setPref", { key: "treeOpen", value: false });
+    });
 
     $("w-open").addEventListener("click", function () { cmd("openDialog"); });
     $("w-folder").addEventListener("click", function () { cmd("openFolderDialog"); });
@@ -1112,6 +1557,9 @@
     dlg.addEventListener("close", onAboutClosed);
 
     document.addEventListener("keydown", onKey);
+    // Captura: com a apresentação aberta, a tecla é dela e não chega a nenhum outro ouvinte.
+    document.addEventListener("keydown", onPresentKey, true);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     // Arrastar arquivos não pode navegar a página; o Rust trata o drop.
     document.addEventListener("dragover", function (e) { e.preventDefault(); });
     document.addEventListener("drop", function (e) { e.preventDefault(); dragState(false); });
@@ -1126,7 +1574,11 @@
       if (!mqToc.matches) tocDrawer = false;   // ao alargar, o índice volta a ser coluna
       updateChrome();
     });
-    addMq(mqTree, updateChrome);
+    // Ao cruzar os 900 px nos dois sentidos, a gaveta da árvore se fecha (a preferência salva não muda).
+    addMq(mqTree, function () {
+      treeDrawer = false;
+      updateChrome();
+    });
   }
 
   function init() {
@@ -1159,6 +1611,20 @@
     E.clearRecents = $("w-clear");
     E.dropzone = $("dropzone");
     E.scrim = $("scrim");
+    E.tree = $("tree");
+    E.btnSearch = $("btn-search");
+    E.btnPresent = $("btn-present");
+    E.searchPanel = $("search-panel");
+    E.searchBackdrop = $("search-backdrop");
+    E.searchInput = $("search-input");
+    E.searchStatus = $("search-status");
+    E.searchList = $("search-list");
+    E.searchClose = $("search-close");
+    E.present = $("present");
+    E.presentStage = $("present-stage");
+    E.presentStash = $("present-stash");
+    E.presentCount = $("present-count");
+    E.present.tabIndex = -1;
 
     applyI18n();
     wire();

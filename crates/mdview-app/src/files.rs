@@ -4,13 +4,18 @@
 //! até `MAX_DEPTH`; pastas ocultas (nome começando com `.`), `node_modules` e `target` ficam
 //! de fora; links simbólicos e junções não são seguidos. Limites: `MAX_FILES` arquivos e
 //! `MAX_ENTRIES` entradas lidas. Ao bater um limite, `truncated` fica `true` e a lista é parcial.
+//!
+//! Busca na pasta (`search`): percorre exatamente os arquivos que `scan` lista, sem diferenciar
+//! maiúsculas (minúsculas Unicode, caractere a caractere). Ignora arquivos maiores que 2 MB e os
+//! que não são UTF-8. Devolve no máximo `MAX_RESULTS` linhas, uma por linha que casa.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::paths::is_markdown_name;
+use crate::paths::{clean, is_markdown_name};
 
 /// Profundidade máxima de pastas abaixo da raiz (a raiz é o nível 0).
 pub const MAX_DEPTH: usize = 6;
@@ -20,6 +25,14 @@ pub const MAX_FILES: usize = 2000;
 pub const MAX_ENTRIES: usize = 50_000;
 /// Pastas de dependências e build que nunca são percorridas.
 const SKIPPED_DIRS: &[&str] = &["node_modules", "target"];
+/// Quantidade máxima de resultados de uma busca.
+pub const MAX_RESULTS: usize = 200;
+/// Consultas com mais caracteres que isto não buscam nada.
+pub const MAX_QUERY_CHARS: usize = 200;
+/// Arquivos maiores que isto são ignorados pela busca.
+pub const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// Tamanho aproximado, em caracteres, do trecho mostrado em cada resultado.
+const SNIPPET_CHARS: usize = 160;
 
 /// Resultado de uma varredura: a raiz e os arquivos Markdown relativos a ela.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +73,194 @@ pub fn next_root(current: Option<&Path>, active: Option<&Path>) -> Option<PathBu
         Some(root) if file.starts_with(root) => Some(root.to_path_buf()),
         _ => file.parent().map(Path::to_path_buf),
     }
+}
+
+/// Uma linha que casa com a consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    /// Caminho absoluto limpo do arquivo.
+    pub path: PathBuf,
+    /// Caminho relativo à raiz, com `/`.
+    pub rel: String,
+    /// Número da linha, a partir de 1.
+    pub line: usize,
+    /// Trecho da linha em volta da primeira ocorrência, sem espaços nas pontas.
+    pub snippet: String,
+    /// Quantas ocorrências (sem sobreposição) existem antes desta no arquivo.
+    pub ordinal: usize,
+}
+
+/// Resultado de uma busca: a consulta como recebida, as linhas e se a lista foi cortada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResult {
+    pub query: String,
+    pub results: Vec<Hit>,
+    /// `true` quando há mais resultados que `MAX_RESULTS` ou algum limite da varredura cortou.
+    pub truncated: bool,
+}
+
+impl SearchResult {
+    /// Busca sem resultados (consulta vazia, longa demais, ou sem pasta).
+    pub fn empty(query: &str) -> Self {
+        SearchResult { query: query.to_string(), results: Vec::new(), truncated: false }
+    }
+
+    /// Formato enviado à página em `onSearch`.
+    pub fn to_json(&self) -> Value {
+        let results: Vec<Value> = self
+            .results
+            .iter()
+            .map(|hit| {
+                json!({
+                    "path": hit.path.to_string_lossy().into_owned(),
+                    "rel": hit.rel,
+                    "line": hit.line,
+                    "snippet": hit.snippet,
+                    "ordinal": hit.ordinal,
+                })
+            })
+            .collect();
+        json!({
+            "query": self.query,
+            "results": results,
+            "truncated": self.truncated,
+        })
+    }
+}
+
+/// Busca `query` nos arquivos Markdown de `root`, com as mesmas regras e limites de `scan`.
+/// Consulta vazia, só com espaços, ou com mais de `MAX_QUERY_CHARS` caracteres não busca nada.
+/// `cancelled` é consultado entre arquivos: quando devolve `true`, a busca para e o resultado
+/// fica parcial (quem chama deve descartá-lo).
+pub fn search(root: &Path, query: &str, cancelled: &dyn Fn() -> bool) -> SearchResult {
+    if query.trim().is_empty() || query.chars().count() > MAX_QUERY_CHARS {
+        return SearchResult::empty(query);
+    }
+    let needle = fold_case(query);
+    let tree = scan(root);
+    let mut out = SearchResult {
+        query: query.to_string(),
+        results: Vec::new(),
+        truncated: tree.truncated,
+    };
+    for rel in &tree.files {
+        if cancelled() {
+            break;
+        }
+        let path = join_native(root, rel);
+        let Some(text) = read_searchable(&path) else {
+            continue;
+        };
+        // Ocorrências nas linhas anteriores deste arquivo: base do `ordinal` da próxima linha.
+        let mut earlier = 0;
+        for (index, line) in text.lines().enumerate() {
+            let spans = find_spans(line, &needle);
+            let Some(&(start, end)) = spans.first() else {
+                continue;
+            };
+            if out.results.len() >= MAX_RESULTS {
+                out.truncated = true;
+                return out;
+            }
+            out.results.push(Hit {
+                path: clean(&path),
+                rel: rel.clone(),
+                line: index + 1,
+                snippet: snippet(line, start, end),
+                ordinal: earlier,
+            });
+            earlier += spans.len();
+        }
+    }
+    out
+}
+
+/// Minúsculas por caractere (sem a regra do sigma final de `str::to_lowercase`), para que
+/// consulta e texto sejam dobrados do mesmo jeito.
+fn fold_case(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Texto em minúsculas e, para cada byte dele, a faixa de bytes do caractere original de onde
+/// veio. Um caractere pode crescer ao virar minúscula (ex.: `İ` vira `i` + acento).
+fn fold_with_origin(line: &str) -> (String, Vec<(usize, usize)>) {
+    let mut folded = String::with_capacity(line.len());
+    let mut origin = Vec::with_capacity(line.len());
+    for (start, ch) in line.char_indices() {
+        let span = (start, start + ch.len_utf8());
+        for lower in ch.to_lowercase() {
+            let before = folded.len();
+            folded.push(lower);
+            origin.extend(std::iter::repeat(span).take(folded.len() - before));
+        }
+    }
+    (folded, origin)
+}
+
+/// Ocorrências de `needle` (já em minúsculas) em `line`, sem sobreposição, como faixas de bytes
+/// da linha original. Toda faixa começa e termina em fronteira de caractere da linha original,
+/// então pode ser fatiada com segurança.
+fn find_spans(line: &str, needle: &str) -> Vec<(usize, usize)> {
+    if line.is_ascii() {
+        // Linha ASCII: um byte por caractere, e minúsculas ASCII não mudam o tamanho.
+        return line
+            .to_ascii_lowercase()
+            .match_indices(needle)
+            .map(|(at, found)| (at, at + found.len()))
+            .collect();
+    }
+    let (folded, origin) = fold_with_origin(line);
+    folded
+        .match_indices(needle)
+        .map(|(at, found)| (origin[at].0, origin[at + found.len() - 1].1))
+        .collect()
+}
+
+/// Trecho de até `SNIPPET_CHARS` caracteres em volta de `line[start..end]`, sem espaços nas
+/// pontas. `…` marca cada lado em que o texto foi cortado. `start` e `end` são fronteiras de
+/// caractere de `line`. Uma ocorrência maior que o trecho aparece inteira.
+fn snippet(line: &str, start: usize, end: usize) -> String {
+    let total = line.chars().count();
+    let prefix = line[..start].chars().count();
+    let span = line[start..end].chars().count();
+    let room = SNIPPET_CHARS.saturating_sub(span);
+    // Metade do espaço vai para antes e metade para depois; o que sobrar de um lado vai para o outro.
+    let after_first = (total - prefix - span).min(room / 2);
+    let before = prefix.min(room - after_first);
+    let after = (total - prefix - span).min(room - before);
+    let from = prefix - before;
+    let to = prefix + span + after;
+    let body: String = line.chars().skip(from).take(to - from).collect();
+    let mut text = body.trim().to_string();
+    if from > 0 {
+        text.insert(0, '…');
+    }
+    if to < total {
+        text.push('…');
+    }
+    text
+}
+
+/// Texto de um arquivo para a busca. `None` para arquivo grande demais, ilegível ou não UTF-8.
+/// Lê um byte além do limite: se passar dele, o arquivo cresceu depois da checagem e é ignorado.
+/// Um BOM no início é tirado.
+fn read_searchable(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SEARCH_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_SEARCH_FILE_BYTES {
+        return None;
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    if let Some(rest) = text.strip_prefix('\u{feff}') {
+        return Some(rest.to_string());
+    }
+    Some(text)
+}
+
+/// Caminho de um arquivo da lista (com `/`) dentro de `root`, com os separadores do sistema.
+fn join_native(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(root.to_path_buf(), |path, part| path.join(part))
 }
 
 /// Varredura com limites explícitos (os testes usam limites pequenos).
@@ -381,5 +582,174 @@ mod tests {
         assert_eq!(value["name"], "docs");
         assert_eq!(value["files"][0], "guias/a.md");
         assert_eq!(value["truncated"], false);
+    }
+
+    /// Cria um arquivo de texto (com as pastas necessárias) dentro de `dir`.
+    fn write_text(dir: &Path, rel: &str, text: &str) {
+        let path = dir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Busca sem cancelamento (atalho para os testes).
+    fn find(dir: &Path, query: &str) -> SearchResult {
+        search(dir, query, &|| false)
+    }
+
+    #[test]
+    fn search_reports_line_ordinal_and_slash_paths() {
+        let dir = fresh_dir("busca-basica");
+        write_text(&dir, "guias/a.md", "linha um\nNota aqui\nsem nada\nnota de novo\n");
+        write_text(&dir, "b.md", "primeira\nUMA NOTA\n");
+        let found = find(&dir, "nota");
+        assert_eq!(found.query, "nota");
+        assert!(!found.truncated);
+        let got: Vec<(&str, usize, usize)> = found
+            .results
+            .iter()
+            .map(|h| (h.rel.as_str(), h.line, h.ordinal))
+            .collect();
+        assert_eq!(got, vec![("b.md", 2, 0), ("guias/a.md", 2, 0), ("guias/a.md", 4, 1)]);
+        assert!(found.results[0].path.is_absolute());
+        assert_eq!(found.results[0].path, clean(&dir.join("b.md")));
+    }
+
+    #[test]
+    fn ordinal_counts_every_earlier_match_in_the_file() {
+        let dir = fresh_dir("busca-ordinal");
+        // Linha 1 tem duas ocorrências; a linha 2 começa depois delas (ordinal 2).
+        write_text(&dir, "n.md", "nota nota\nNOTA\nsem\nnota");
+        let found = find(&dir, "Nota");
+        let got: Vec<(usize, usize)> = found.results.iter().map(|h| (h.line, h.ordinal)).collect();
+        assert_eq!(got, vec![(1, 0), (2, 2), (4, 3)]);
+    }
+
+    #[test]
+    fn empty_or_too_long_query_gives_no_results() {
+        let dir = fresh_dir("busca-consulta");
+        write_text(&dir, "a.md", "nota\n");
+        for query in ["", "   ", "\t"] {
+            assert_eq!(find(&dir, query), SearchResult::empty(query));
+        }
+        // Consulta com 201 caracteres não busca, mesmo estando no texto.
+        let longa = "a".repeat(MAX_QUERY_CHARS + 1);
+        write_text(&dir, "longa.md", &format!("{longa}\n"));
+        assert!(find(&dir, &longa).results.is_empty());
+        // No limite exato (200 caracteres) ainda busca.
+        let no_limite = "a".repeat(MAX_QUERY_CHARS);
+        assert_eq!(find(&dir, &no_limite).results.len(), 1);
+    }
+
+    #[test]
+    fn case_folding_handles_growing_and_accented_characters() {
+        // "İ" (2 bytes) vira "i" + acento combinado: a faixa cobre o caractere inteiro.
+        assert_eq!(find_spans("\u{130}stambul", "i"), vec![(0, 2)]);
+        // "Ȼ" (2 bytes) vira "ⱥ" (3 bytes): a faixa volta para os bytes do original.
+        assert_eq!(find_spans("a\u{23A}b", &fold_case("\u{2C65}")), vec![(1, 3)]);
+        // Acentos: "AÇÃO" acha "ação".
+        let line = "Uma AÇÃO aqui";
+        let spans = find_spans(line, &fold_case("ação"));
+        assert_eq!(spans.len(), 1);
+        assert_eq!(&line[spans[0].0..spans[0].1], "AÇÃO");
+        // Emoji (4 bytes) antes do texto não desloca a faixa.
+        let line = "🙂 Nota 🙂 nota";
+        let trechos: Vec<&str> = find_spans(line, &fold_case("NOTA"))
+            .iter()
+            .map(|&(a, b)| &line[a..b])
+            .collect();
+        assert_eq!(trechos, vec!["Nota", "nota"]);
+    }
+
+    #[test]
+    fn snippet_keeps_the_match_and_marks_cuts() {
+        assert_eq!(snippet("uma nota curta", 4, 8), "uma nota curta");
+        // Ocorrência no meio de uma linha longa: trecho de 160 caracteres com "…" dos dois lados.
+        let meio = format!("{}nota{}", "a".repeat(300), "b".repeat(300));
+        let trecho = snippet(&meio, 300, 304);
+        assert!(trecho.starts_with('…') && trecho.ends_with('…'));
+        assert!(trecho.contains("nota"));
+        assert_eq!(trecho.chars().count(), SNIPPET_CHARS + 2);
+        // Ocorrência no começo da linha: só corta do lado direito.
+        let inicio = format!("nota{}", "b".repeat(300));
+        let trecho = snippet(&inicio, 0, 4);
+        assert!(trecho.starts_with("nota") && trecho.ends_with('…'));
+        assert_eq!(trecho.chars().count(), SNIPPET_CHARS + 1);
+        // Caracteres multibyte antes da ocorrência não geram corte inválido.
+        let acento = format!("{}😀 nota 🙂", "é".repeat(200));
+        let p = acento.find("nota").unwrap();
+        assert!(snippet(&acento, p, p + 4).contains("nota"));
+    }
+
+    #[test]
+    fn results_are_capped_and_marked_truncated() {
+        let dir = fresh_dir("busca-limite");
+        let muitas: String = (0..MAX_RESULTS + 5).map(|n| format!("linha {n} nota\n")).collect();
+        write_text(&dir, "muitas.md", &muitas);
+        let found = find(&dir, "nota");
+        assert_eq!(found.results.len(), MAX_RESULTS);
+        assert!(found.truncated);
+        // Exatamente no limite: lista completa e sem aviso.
+        let exato: String = (0..MAX_RESULTS).map(|n| format!("linha {n} nota\n")).collect();
+        write_text(&dir, "muitas.md", &exato);
+        let found = find(&dir, "nota");
+        assert_eq!(found.results.len(), MAX_RESULTS);
+        assert!(!found.truncated);
+    }
+
+    #[test]
+    fn skips_big_non_utf8_and_ignored_folders() {
+        let dir = fresh_dir("busca-pulados");
+        write_text(&dir, "ok.md", "uma nota\n");
+        write_text(&dir, "node_modules/x.md", "nota\n");
+        write_text(&dir, ".oculta/y.md", "nota\n");
+        fs::write(dir.join("binario.md"), [0xff, b'n', b'o', b't', b'a', 0xfe]).unwrap();
+        // Exatamente 2 MB entra; um byte a mais fica de fora.
+        let no_limite = format!("nota\n{}", "x".repeat(MAX_SEARCH_FILE_BYTES as usize - 5));
+        write_text(&dir, "limite.md", &no_limite);
+        let grande = format!("nota\n{}", "x".repeat(MAX_SEARCH_FILE_BYTES as usize));
+        write_text(&dir, "grande.md", &grande);
+        let rels: Vec<String> = find(&dir, "nota").results.into_iter().map(|h| h.rel).collect();
+        assert_eq!(rels, vec!["limite.md", "ok.md"]);
+    }
+
+    #[test]
+    fn cancelled_search_stops_before_reading_files() {
+        let dir = fresh_dir("busca-cancelada");
+        write_text(&dir, "a.md", "nota\n");
+        assert!(search(&dir, "nota", &|| true).results.is_empty());
+        assert_eq!(search(&dir, "nota", &|| false).results.len(), 1);
+    }
+
+    #[test]
+    fn bom_and_crlf_do_not_leak_into_snippets() {
+        let dir = fresh_dir("busca-bom");
+        write_text(&dir, "bom.md", "\u{feff}nota\r\nsegunda\r\n");
+        let found = find(&dir, "nota");
+        assert_eq!(found.results.len(), 1);
+        assert_eq!(found.results[0].snippet, "nota");
+        assert_eq!(found.results[0].line, 1);
+    }
+
+    #[test]
+    fn search_json_has_the_contract_shape() {
+        let dir = fresh_dir("busca-json");
+        write_text(&dir, "guias/a.md", "uma nota\n");
+        let value = find(&dir, "NOTA").to_json();
+        assert_eq!(value["query"], "NOTA");
+        assert_eq!(value["truncated"], false);
+        let hit = &value["results"][0];
+        assert_eq!(hit["rel"], "guias/a.md");
+        assert_eq!(hit["line"], 1);
+        assert_eq!(hit["ordinal"], 0);
+        assert_eq!(hit["snippet"], "uma nota");
+        assert!(hit["path"].as_str().unwrap().ends_with("a.md"));
+    }
+
+    #[test]
+    fn search_in_missing_root_is_empty() {
+        let dir = fresh_dir("busca-ausente").join("nao-existe");
+        let found = find(&dir, "nota");
+        assert!(found.results.is_empty());
+        assert!(!found.truncated);
     }
 }

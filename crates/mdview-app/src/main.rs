@@ -41,6 +41,8 @@ pub enum UserEvent {
     DragState(bool),
     /// Algum arquivo Markdown da pasta da árvore foi criado, removido ou renomeado.
     TreeChanged,
+    /// Resultado de uma busca de segundo plano (`seq` identifica o pedido).
+    SearchDone { seq: u64, result: files::SearchResult },
 }
 
 fn main() {
@@ -107,6 +109,7 @@ fn main() {
             Event::UserEvent(UserEvent::Dropped(paths)) => app.dropped(&paths),
             Event::UserEvent(UserEvent::DragState(over)) => app.drag_state(over),
             Event::UserEvent(UserEvent::TreeChanged) => app.tree_changed(),
+            Event::UserEvent(UserEvent::SearchDone { seq, result }) => app.search_done(seq, &result),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *control_flow = ControlFlow::Exit;
             }
