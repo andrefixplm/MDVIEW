@@ -21,6 +21,7 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Icon, Window, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebView, WebViewBuilder};
 
+use crate::export;
 use crate::files::{self, Tree};
 use crate::paths::{clean, is_markdown_file, is_markdown_name, resolve_link};
 use crate::state::{Tab, Tabs};
@@ -291,7 +292,8 @@ impl App {
                     self.apply_meta();
                 }
             }
-            // Busca e exportação entram nas fases 4 e 5 do plano.
+            "export" => self.export(),
+            // Busca na pasta entra na fase 5 do plano.
             _ => {}
         }
         false
@@ -357,6 +359,39 @@ impl App {
         };
         self.store.toggle_favorite(&path);
         self.apply_meta();
+    }
+
+    /// `export`: grava o HTML autocontido do arquivo da aba ativa. Sem arquivo na aba, não faz
+    /// nada. Gancho de automação: com `MDVIEW_EXPORT_TO` definida, grava nesse caminho sem diálogo.
+    fn export(&mut self) {
+        let Some(source) = self.active_path().map(Path::to_path_buf) else {
+            return;
+        };
+        let target = match std::env::var_os("MDVIEW_EXPORT_TO").filter(|v| !v.is_empty()) {
+            Some(forced) => PathBuf::from(forced),
+            None => {
+                let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut dialog = rfd::FileDialog::new()
+                    .set_file_name(format!("{stem}.html"))
+                    .add_filter("HTML", &["html"]);
+                if let Some(dir) = source.parent() {
+                    dialog = dialog.set_directory(dir);
+                }
+                let Some(picked) = dialog.save_file() else {
+                    return;
+                };
+                picked
+            }
+        };
+        if let Err(motivo) = export::check_target(&source, &target) {
+            self.toast(motivo);
+            return;
+        }
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match export::build_html(&source).and_then(|html| fs::write(&target, html)) {
+            Ok(()) => self.toast(&format!("HTML exportado: {name}")),
+            Err(e) => self.toast(&format!("Não foi possível exportar: {e}")),
+        }
     }
 
     /// Link relativo `.md` na aba ativa: navega nela (entra no histórico).

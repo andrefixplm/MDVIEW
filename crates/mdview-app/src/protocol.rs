@@ -28,6 +28,46 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
     ("logo-andreunix.webp", "image/webp", include_bytes!("../../../assets/shell/logo-andreunix.webp")),
 ];
 
+/// Fonte do KaTeX (`woff2`) como entrada de `VENDOR_FILES`. O nome é o que o CSS do KaTeX pede
+/// (`fonts/NAME.woff2`), que resolve para `_app/vendor/fonts/NAME.woff2`.
+macro_rules! katex_font {
+    ($nome:literal) => {
+        (
+            concat!("vendor/fonts/", $nome, ".woff2"),
+            "font/woff2",
+            include_bytes!(concat!("../../../assets/vendor/katex/fonts/", $nome, ".woff2")),
+        )
+    };
+}
+
+/// Bibliotecas opcionais (KaTeX e Mermaid, MIT), embutidas como a casca. Só casam os nomes
+/// desta tabela. Mesma origem da página, então não precisam de cabeçalho CORS.
+pub(crate) const VENDOR_FILES: &[(&str, &str, &[u8])] = &[
+    ("vendor/katex.min.css", "text/css; charset=utf-8", include_bytes!("../../../assets/vendor/katex/katex.min.css")),
+    ("vendor/katex.min.js", "text/javascript; charset=utf-8", include_bytes!("../../../assets/vendor/katex/katex.min.js")),
+    ("vendor/mermaid.min.js", "text/javascript; charset=utf-8", include_bytes!("../../../assets/vendor/mermaid/mermaid.min.js")),
+    katex_font!("KaTeX_AMS-Regular"),
+    katex_font!("KaTeX_Caligraphic-Bold"),
+    katex_font!("KaTeX_Caligraphic-Regular"),
+    katex_font!("KaTeX_Fraktur-Bold"),
+    katex_font!("KaTeX_Fraktur-Regular"),
+    katex_font!("KaTeX_Main-Bold"),
+    katex_font!("KaTeX_Main-BoldItalic"),
+    katex_font!("KaTeX_Main-Italic"),
+    katex_font!("KaTeX_Main-Regular"),
+    katex_font!("KaTeX_Math-BoldItalic"),
+    katex_font!("KaTeX_Math-Italic"),
+    katex_font!("KaTeX_SansSerif-Bold"),
+    katex_font!("KaTeX_SansSerif-Italic"),
+    katex_font!("KaTeX_SansSerif-Regular"),
+    katex_font!("KaTeX_Script-Regular"),
+    katex_font!("KaTeX_Size1-Regular"),
+    katex_font!("KaTeX_Size2-Regular"),
+    katex_font!("KaTeX_Size3-Regular"),
+    katex_font!("KaTeX_Size4-Regular"),
+    katex_font!("KaTeX_Typewriter-Regular"),
+];
+
 const IMAGE_EXTS: &[(&str, &str)] = &[
     ("png", "image/png"),
     ("jpg", "image/jpeg"),
@@ -63,9 +103,10 @@ pub fn handle(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     }
 }
 
-/// Serve um arquivo da casca pela tabela exata. Qualquer outro nome é 404.
+/// Serve um arquivo da casca ou uma biblioteca opcional pela tabela exata. Qualquer outro nome é 404.
 fn app_file(rel: &str) -> Response<Cow<'static, [u8]>> {
-    match APP_FILES.iter().find(|(name, _, _)| *name == rel) {
+    let found = APP_FILES.iter().chain(VENDOR_FILES.iter()).find(|(name, _, _)| *name == rel);
+    match found {
         Some(&(_, mime, bytes)) => response(200, mime, Cow::Borrowed(bytes)),
         None => not_found(),
     }
@@ -169,5 +210,56 @@ mod tests {
         let dir = pasta("ausente");
         let file = dir.join("nao-existe.png");
         assert_eq!(get(&format!("http://mdview.localhost/{}", codificado(&file))).status(), 404);
+    }
+
+    #[test]
+    fn vendor_routes_serve_katex_and_mermaid() {
+        let css = get("http://mdview.localhost/_app/vendor/katex.min.css");
+        assert_eq!(css.status(), 200);
+        assert_eq!(css.headers()["Content-Type"], "text/css; charset=utf-8");
+        assert!(!css.body().is_empty());
+        let katex = get("http://mdview.localhost/_app/vendor/katex.min.js");
+        assert_eq!(katex.status(), 200);
+        assert_eq!(katex.headers()["Content-Type"], "text/javascript; charset=utf-8");
+        assert!(!katex.body().is_empty());
+        let mermaid = get("http://mdview.localhost/_app/vendor/mermaid.min.js");
+        assert_eq!(mermaid.status(), 200);
+        assert!(!mermaid.body().is_empty());
+    }
+
+    #[test]
+    fn every_katex_woff2_in_the_asset_folder_is_served() {
+        let pasta = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/vendor/katex/fonts");
+        let mut conferidas = 0;
+        for entrada in std::fs::read_dir(pasta).unwrap() {
+            let nome = entrada.unwrap().file_name().to_string_lossy().into_owned();
+            if !nome.ends_with(".woff2") {
+                continue;
+            }
+            let resposta = get(&format!("http://mdview.localhost/_app/vendor/fonts/{nome}"));
+            assert_eq!(resposta.status(), 200, "{nome}");
+            assert_eq!(resposta.headers()["Content-Type"], "font/woff2", "{nome}");
+            assert!(!resposta.body().is_empty(), "{nome}");
+            conferidas += 1;
+        }
+        assert_eq!(conferidas, 20);
+    }
+
+    #[test]
+    fn unknown_vendor_names_are_not_found() {
+        assert_eq!(get("http://mdview.localhost/_app/vendor/nao-existe.js").status(), 404);
+        assert_eq!(get("http://mdview.localhost/_app/vendor/katex.min.css/").status(), 404);
+        assert_eq!(get("http://mdview.localhost/_app/vendor/").status(), 404);
+        assert_eq!(get("http://mdview.localhost/_app/vendor/fonts/KaTeX_AMS-Regular.ttf").status(), 404);
+        assert_eq!(get("http://mdview.localhost/_app/vendor/../app.js").status(), 404);
+    }
+
+    #[test]
+    fn vendor_table_names_are_exact_and_unique() {
+        let mut names: Vec<&str> = VENDOR_FILES.iter().map(|(name, _, _)| *name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), VENDOR_FILES.len());
+        assert_eq!(VENDOR_FILES.len(), 23);
     }
 }

@@ -216,6 +216,11 @@ body.shell.no-tabs { --tabbar-h: 0px; }
 @media (max-width: 1239px) {
   .tb-btn .lbl { display: none; }
 }
+/* Exportar e Imprimir: o texto completo só cabe a partir de 1440 px; antes, só o ícone (com título e nome acessível). */
+@media (max-width: 1439px) {
+  #btn-export .lbl,
+  #btn-print .lbl { display: none; }
+}
 @media (max-width: 879px) {
   .brand-name { display: none; }
 }
@@ -928,22 +933,16 @@ kbd {
   .splash, .toast, .tb-btn, .btn, .tree, .toc, .tree-chev { transition: none; }
 }
 
-/* ---------- Impressão: só o documento, em tinta sobre papel ---------- */
+/* ---------- Impressão: só o documento, em tinta sobre papel ----------
+   A paleta clara e as margens do documento vêm de app.css (que vale também para o HTML exportado).
+   Aqui somem a barra, as abas, a árvore, o índice, os avisos, a tela inicial e os diálogos. */
 @media print {
-  :root,
-  :root[data-theme] {
-    --bg: #ffffff;
-    --fg: #1f2328;
-    --muted: #57606a;
-    --border: #d0d7de;
-    --code-bg: #f6f8fa;
-    --link: #0969da;
-    --accent: #0969da;
-    --toc-bg: #ffffff;
-    --mark-bg: #fff8c5;
-    color-scheme: light;
+  body.shell {
+    padding-top: 0 !important;
+    min-height: 0;
+    background: #ffffff !important;
+    color: #1f2328 !important;
   }
-  body.shell { padding-top: 0; }
   .toolbar,
   .tabbar-wrap,
   .tree,
@@ -956,10 +955,9 @@ kbd {
   .skip-link,
   .welcome,
   .about,
-  .findbar { display: none !important; }
+  .findbar,
+  .tab-new,
+  dialog { display: none !important; }
   .shell-body,
-  .content { display: block; }
-  body.shell,
-  .layout { background: #ffffff; }
-  .layout { display: block !important; }
+  .content { display: block !important; flex: none; min-height: 0; }
 }

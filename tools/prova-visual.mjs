@@ -4,7 +4,7 @@
 //   node tools/prova-visual.mjs <passos.json>
 //
 // passos.json: { "exe": "...", "args": ["a.md"], "data": "pasta de dados temporária",
-//   "steps": [ {"wait": 800}, {"size": [1366,768]}, {"eval": "expressão JS"}, {"shot": "saida.png"} ] }
+//   "steps": [ {"wait": 800}, {"size": [1366,768]}, {"eval": "expressão JS"}, {"shot": "saida.png"}, {"pdf": "saida.pdf"} ] }
 // Cada "eval" imprime o resultado; "expect" falha se o valor for diferente.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -21,6 +21,7 @@ const child = spawn(resolve(cfg.exe), cfg.args ?? [], {
   env: {
     ...process.env,
     MDVIEW_DATA_DIR: data,
+    ...(cfg.env ?? {}),
     WEBVIEW2_USER_DATA_FOLDER: `${data}/webview2`,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
@@ -72,6 +73,12 @@ try {
       if (!ok) failed++;
       console.log(`${ok ? "ok " : "FALHA"} ${s.name ?? s.eval} => ${error ?? JSON.stringify(value)}`);
       await sleep(s.after ?? 350);
+    }
+    if (s.pdf) {
+      const r = await send("Page.printToPDF", { printBackground: true });
+      mkdirSync(dirname(resolve(s.pdf)), { recursive: true });
+      writeFileSync(s.pdf, Buffer.from(r.result.data, "base64"));
+      console.log("pdf", s.pdf);
     }
     if (s.shot) {
       const r = await send("Page.captureScreenshot", { format: "png" });

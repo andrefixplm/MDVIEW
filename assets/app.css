@@ -292,11 +292,23 @@ html, body {
 
 .footnotes { font-size: 0.9em; color: var(--muted); }
 
-.math-display { overflow-x: auto; margin: 1em 0; }
+/* KaTeX: fórmula em bloco ocupa a linha; a inline segue o texto. */
+.math-display { display: block; overflow-x: auto; margin: 1em 0; }
+.math-inline { display: inline; }
 
-/* Mermaid */
+/* Mermaid: diagrama desenhado centralizado; se a sintaxe estiver errada, mostra aviso + código. */
 .mermaid-diagram { text-align: center; margin: 1em 0; overflow-x: auto; }
 .mermaid-diagram svg { max-width: 100%; height: auto; }
+.mermaid-diagram.is-error {
+  text-align: left;
+  padding: 12px 16px;
+  border: 1px solid var(--alert-caution);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--alert-caution) 8%, transparent);
+}
+.mermaid-diagram.is-error .mermaid-msg { margin: 0 0 4px; font-weight: 600; color: var(--alert-caution); }
+.mermaid-diagram.is-error .mermaid-detail { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.mermaid-diagram.is-error pre { margin: 0; }
 
 /* Barra de busca (Ctrl+F) */
 .findbar {
@@ -359,7 +371,61 @@ mark.find-hit.current { outline: 2px solid var(--accent); }
   .markdown-body h1 { font-size: 1.7em; }
 }
 
+/* ---------- Impressão do documento: tinta sobre papel, sem painéis ----------
+   Vale para o documento aberto no app e para o HTML exportado. A paleta é fixa e clara
+   (!important vence qualquer data-theme, inclusive andreunix e escuro). */
+@page { margin: 14mm 12mm; }
 @media print {
-  .toc, .findbar, .theme-btn { display: none !important; }
-  .layout { display: block; }
+  :root {
+    color-scheme: light !important;
+    --bg: #ffffff !important;
+    --fg: #1f2328 !important;
+    --muted: #57606a !important;
+    --border: #d0d7de !important;
+    --code-bg: #f6f8fa !important;
+    --surface: #ffffff !important;
+    --toc-bg: #ffffff !important;
+    --link: #0969da !important;
+    --accent: #0969da !important;
+    --on-accent: #ffffff !important;
+    --amber-fg: #1f2328 !important;
+    --focus: #0969da !important;
+    --mark-bg: #fff8c5 !important;
+    --mark-fg: #1f2328 !important;
+    --shadow-color: rgba(0, 0, 0, 0) !important;
+    --alert-note: #0969da !important;
+    --alert-tip: #1a7f37 !important;
+    --alert-warn: #9a6700 !important;
+    --alert-caution: #cf222e !important;
+    --alert-important: #8250df !important;
+    --tk-keyword: #cf222e !important;
+    --tk-string: #0a3069 !important;
+    --tk-comment: #6e7781 !important;
+    --tk-number: #0550ae !important;
+    --tk-func: #8250df !important;
+    --tk-type: #953800 !important;
+  }
+  html, body { background: #ffffff !important; color: #1f2328 !important; }
+
+  /* Sem painéis: o documento ocupa a folha toda, sem margem de índice ou de árvore. */
+  .toc, .findbar, .theme-btn, .scrim, .toast, .dropzone { display: none !important; }
+  .layout, .layout.with-toc { display: block !important; grid-template-columns: none !important; min-height: 0; }
+  .doc { padding: 0; }
+  .markdown-body { max-width: none; margin: 0; padding: 0; }
+
+  /* Sem cortes feios: títulos ficam com o texto seguinte; código, tabela e diagrama não são partidos ao meio. */
+  .markdown-body h1, .markdown-body h2, .markdown-body h3,
+  .markdown-body h4, .markdown-body h5, .markdown-body h6 { break-after: avoid; page-break-after: avoid; }
+  .markdown-body pre { white-space: pre-wrap; overflow: visible; break-inside: avoid; border-color: #d0d7de; }
+  .markdown-body table { display: table; width: auto; max-width: 100%; overflow: visible; }
+  .markdown-body thead { display: table-header-group; }
+  .markdown-body tr, .markdown-body img, .markdown-body blockquote, .markdown-alert,
+  .math-display, .mermaid-diagram, .footnotes { break-inside: avoid; page-break-inside: avoid; }
+  .math-display { overflow: visible; }
+  .markdown-body img { max-width: 100%; }
+  .mermaid-diagram svg { max-width: 100%; height: auto; }
+  mark, mark.find-hit { background: transparent !important; color: inherit !important; }
+  /* Diagrama desenhado no tema escuro: na impressão, inverte para texto escuro sobre papel
+     (o app já redesenha no tema claro antes de imprimir; isto cobre a impressão nativa, do HTML exportado). */
+  .mermaid-diagram.is-dark svg { filter: invert(1) hue-rotate(180deg); }
 }

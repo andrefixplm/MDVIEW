@@ -10,6 +10,7 @@
 //!   mdview --unregister-preview remove o preview handler
 
 mod app;
+mod export;
 mod files;
 mod instance;
 mod paths;

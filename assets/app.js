@@ -91,6 +91,7 @@
   // ---------- Busca (Ctrl+F) ----------
   var findState = { hits: [], idx: -1, last: "" };
   var bar = null, input = null, counter = null;
+  var SKIP_FIND = "script,style,.katex,.mermaid-diagram:not(.is-error)";
 
   function clearHits() {
     document.querySelectorAll("mark.find-hit").forEach(function (m) {
@@ -109,7 +110,8 @@
     var root = document.querySelector(".markdown-body");
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: function (n) {
-        return n.parentNode.closest("script,style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        // Fórmulas e diagramas já desenhados não são buscados (trocar o texto deles quebraria o desenho).
+        return n.parentNode.closest(SKIP_FIND) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       }
     });
     var nodes = [], n;
@@ -206,45 +208,212 @@
     document.body.appendChild(b);
   }
 
-  // ---------- Diagramas e fórmulas (opcionais: só se a lib estiver carregada) ----------
-  function renderExtras() {
-    var root = document.querySelector(".markdown-body");
-    if (window.mermaid) {
-      root.querySelectorAll("pre[lang='mermaid'] code, code.language-mermaid").forEach(function (code) {
-        var host = document.createElement("div");
-        host.className = "mermaid-diagram";
-        var src = code.textContent;
-        var pre = code.closest("pre") || code;
-        pre.replaceWith(host);
-        window.mermaid.render("mmd-" + Math.random().toString(36).slice(2), src)
-          .then(function (r) { host.innerHTML = r.svg; })
-          .catch(function (err) { host.textContent = String(err); });
-      });
-    }
-    if (window.katex) {
-      root.querySelectorAll("[data-math-style]").forEach(function (el) {
-        var display = el.getAttribute("data-math-style") === "display";
-        try {
-          window.katex.render(el.textContent, el, { displayMode: display, throwOnError: false });
-        } catch (_) { /* mantém o texto original */ }
-      });
-    }
+  // ---------- Diagramas (Mermaid) e fórmulas (KaTeX) ----------
+  // As libs são opcionais: sem elas, o código e a fórmula ficam como texto. Na casca, shell.js carrega
+  // as libs sob demanda (ensureLibs); fora dela, usa window.katex / window.mermaid se existirem.
+  var MSG = {
+    pt: { mmdErr: "Não foi possível desenhar este diagrama. Confira a sintaxe Mermaid abaixo.", mmdDetail: "Detalhe: " },
+    en: { mmdErr: "This diagram could not be drawn. Check the Mermaid syntax below.", mmdDetail: "Detail: " }
+  };
+  function msg(key) {
+    var l = (document.documentElement.lang || "").slice(0, 2).toLowerCase() === "en" ? "en" : "pt";
+    return MSG[l][key];
   }
+
+  var docSeq = 0;        // sobe a cada setBody: desenhos que terminam depois de outro documento são descartados
+  var mmdTheme = null;   // tema do Mermaid aplicado agora ("dark" ou "default")
+  var mmdCount = 0;
+  var printing = false;  // true entre o preparo para impressão e o afterprint
+
+  function article() { return document.querySelector(".markdown-body"); }
+
+  // Tema efetivo: data-theme (andreunix e dark são escuros); sem data-theme, segue o sistema.
+  function darkEffective() {
+    var t = document.documentElement.getAttribute("data-theme");
+    if (t === "dark" || t === "andreunix") return true;
+    if (t === "light") return false;
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  // Blocos ```mermaid: o comrak+syntect emite <pre class="syntax-highlighting"><code class="language-mermaid">.
+  function mermaidCodes(root) {
+    return Array.prototype.slice.call(root.querySelectorAll("code.language-mermaid, pre[lang='mermaid'] > code"));
+  }
+
+  // Aplica o tema do Mermaid só quando muda. Devolve o módulo, ou null se a lib não estiver carregada.
+  function initMermaid(forced) {
+    var m = window.mermaid;
+    if (!m) return null;
+    var th = forced || (darkEffective() ? "dark" : "default");
+    if (th !== mmdTheme) {
+      mmdTheme = th;
+      m.initialize({ startOnLoad: false, securityLevel: "strict", theme: th });
+    }
+    return m;
+  }
+
+  // Mermaid deixa um elemento temporário (#d<id>) no corpo quando falha: some com ele.
+  function cleanupMermaidTemps(id) {
+    ["d" + id, id].forEach(function (x) {
+      var el = document.getElementById(x);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    });
+  }
+
+  // Ainda vale desenhar? Não, se o documento mudou, se o diagrama já foi refeito ou se saiu da página.
+  function isCurrent(host, pre, seq, run) {
+    var anchor = host.isConnected ? host : pre;
+    return seq === docSeq && host.mdviewRun === run && !!anchor && anchor.isConnected;
+  }
+
+  function showMermaidError(host, src, err, pre) {
+    host.className = "mermaid-diagram is-error";
+    host.textContent = "";
+    var p = document.createElement("p");
+    p.className = "mermaid-msg";
+    p.textContent = msg("mmdErr");
+    host.appendChild(p);
+    var first = String((err && err.message) || err || "").split("\n")[0].slice(0, 200);
+    if (first) {
+      var d = document.createElement("p");
+      d.className = "mermaid-detail";
+      d.textContent = msg("mmdDetail") + first;
+      host.appendChild(d);
+    }
+    var pre2 = document.createElement("pre");
+    var code = document.createElement("code");
+    code.textContent = src;
+    pre2.appendChild(code);
+    host.appendChild(pre2);
+    if (pre && pre.parentNode) pre.parentNode.replaceChild(host, pre);
+  }
+
+  // Desenha (ou redesenha) um diagrama. `pre` é o bloco de código original: só sai da página quando o desenho dá certo.
+  function drawMermaid(host, src, pre, seq, m) {
+    var run = host.mdviewRun = (host.mdviewRun || 0) + 1;
+    var dark = mmdTheme === "dark";   // tema com que este desenho sai (a impressão nativa o inverte, ver app.css)
+    var id = "mmd-" + (++mmdCount) + "-" + Math.random().toString(36).slice(2, 8);
+    var p;
+    try { p = m.render(id, src); } catch (err) { p = Promise.reject(err); }
+    return Promise.resolve(p).then(function (r) {
+      cleanupMermaidTemps(id);
+      if (!isCurrent(host, pre, seq, run)) return;
+      host.className = "mermaid-diagram" + (dark ? " is-dark" : "");
+      host.innerHTML = r.svg;
+      if (typeof r.bindFunctions === "function") r.bindFunctions(host);
+      if (!host.isConnected && pre && pre.parentNode) pre.parentNode.replaceChild(host, pre);
+    }, function (err) {
+      cleanupMermaidTemps(id);
+      if (!isCurrent(host, pre, seq, run)) return;
+      showMermaidError(host, src, err, pre);
+    });
+  }
+
+  function renderMermaid(root, seq) {
+    var m = initMermaid();
+    if (!m) return Promise.resolve();
+    return Promise.all(mermaidCodes(root).map(function (code) {
+      var pre = code.closest("pre") || code;
+      var src = code.textContent;
+      var host = document.createElement("div");
+      host.className = "mermaid-diagram";
+      host.mdviewSource = src;
+      return drawMermaid(host, src, pre, seq, m);
+    }));
+  }
+
+  // Refaz todos os diagramas da página com o tema atual (trocar de tema, ou impressão).
+  function rerenderMermaid(forced) {
+    var m = initMermaid(forced);
+    if (!m) return Promise.resolve();
+    var seq = docSeq;
+    var hosts = Array.prototype.slice.call(document.querySelectorAll(".mermaid-diagram"));
+    return Promise.all(hosts.map(function (h) {
+      return drawMermaid(h, h.mdviewSource || "", null, seq, m);
+    }));
+  }
+
+  // Fórmulas: [data-math-style] vem como span (inline ou $$), code (inline de `$...$`) ou pre>code (bloco ```math).
+  function renderMath(root) {
+    var k = window.katex;
+    if (!k) return;
+    Array.prototype.slice.call(root.querySelectorAll("[data-math-style]")).forEach(function (el) {
+      var display = el.getAttribute("data-math-style") === "display";
+      var inPre = el.tagName === "CODE" && !!el.parentNode && el.parentNode.tagName === "PRE";
+      var target = inPre ? el.parentNode : el;
+      if (!target.parentNode) return;
+      var host = document.createElement(inPre ? "div" : "span");
+      host.className = display ? "math-display" : "math-inline";
+      try {
+        k.render(el.textContent, host, { displayMode: display, throwOnError: false });
+      } catch (_) { return; /* mantém o texto original */ }
+      target.parentNode.replaceChild(host, target);
+    });
+  }
+
+  // Desenha o que a página precisa. Devolve uma Promise que termina quando tudo está pronto.
+  function renderExtras(seq) {
+    var root = article();
+    if (!root) return Promise.resolve();
+    var needMath = !!root.querySelector("[data-math-style]");
+    var needMmd = mermaidCodes(root).length > 0;
+    var ready = Promise.resolve();
+    if (SHELL && window.mdviewShell && typeof window.mdviewShell.ensureLibs === "function" &&
+        ((needMath && !window.katex) || (needMmd && !window.mermaid))) {
+      ready = window.mdviewShell.ensureLibs({ math: needMath, mermaid: needMmd });
+    }
+    return Promise.resolve(ready).catch(function () { /* sem lib: o texto original fica */ }).then(function () {
+      if (seq !== docSeq) return;   // o documento mudou enquanto a lib carregava
+      var r = article();
+      if (!r) return;
+      if (needMath) renderMath(r);
+      if (needMmd) return renderMermaid(r, seq);
+    });
+  }
+
+  // Antes de imprimir, diagramas escuros viram o tema claro (texto escuro no papel). Depois, voltam.
+  function prepareForPrint() {
+    if (!window.mermaid || !darkEffective() || !document.querySelector(".mermaid-diagram")) return Promise.resolve();
+    printing = true;
+    return rerenderMermaid("default");
+  }
+  window.addEventListener("afterprint", function () {
+    if (!printing) return;
+    printing = false;
+    rerenderMermaid();
+  });
+
+  // Tema trocado (botão, casca ou sistema): os diagramas são redesenhados com o tema atual.
+  function onThemeMaybeChanged() {
+    if (window.mermaid && document.querySelector(".mermaid-diagram")) rerenderMermaid();
+  }
+  try {
+    new MutationObserver(onThemeMaybeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  } catch (_) { /* sem MutationObserver: o tema só vale no próximo documento */ }
+  try {
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onThemeMaybeChanged);
+  } catch (_) { /* navegador antigo: ignora */ }
 
   // ---------- API usada pelo app Rust ----------
   window.mdview = {
     // Troca só o corpo, preservando rolagem e tema.
     setBody: function (html) {
       var y = window.scrollY;
+      var seq = ++docSeq;
       var article = document.querySelector(".markdown-body");
       article.innerHTML = html;
-      if (findState.last) runFind(findState.last);
+      findState.hits = [];
+      findState.idx = -1;
       buildToc();
-      renderExtras();
       window.scrollTo(0, y);
+      // Fórmulas e diagramas podem esperar a lib: a busca roda depois, sobre o texto já desenhado.
+      renderExtras(seq).then(function () {
+        if (seq === docSeq && findState.last) runFind(findState.last);
+      });
     },
     openFind: openFind,
-    buildToc: buildToc
+    buildToc: buildToc,
+    prepareForPrint: prepareForPrint
   };
 
   // ---------- Atalhos ----------
@@ -275,7 +444,7 @@
   buildFindBar();
   if (!SHELL) buildThemeButton();
   buildToc();
-  renderExtras();
+  renderExtras(docSeq);
   // Na casca, quem anuncia "ready" é shell.js (depois de montar a barra e a tela inicial).
   if (!SHELL) ipc({ type: "ready" });
 })();

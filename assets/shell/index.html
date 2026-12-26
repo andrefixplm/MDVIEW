@@ -44,6 +44,14 @@
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
     <span class="lbl" data-i18n="tocLabel">Índice</span>
   </button>
+  <button type="button" class="tb-btn" id="btn-export" disabled data-i18n-title="exportTitle" data-i18n-aria="exportTitle" title="Exportar HTML (Ctrl+E)" aria-label="Exportar HTML (Ctrl+E)">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>
+    <span class="lbl" data-i18n="exportLabel">Exportar HTML</span>
+  </button>
+  <button type="button" class="tb-btn" id="btn-print" disabled data-i18n-title="printTitle" data-i18n-aria="printTitle" title="Imprimir ou salvar em PDF (Ctrl+P)" aria-label="Imprimir ou salvar em PDF (Ctrl+P)">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/></svg>
+    <span class="lbl" data-i18n="printLabel">Imprimir / PDF</span>
+  </button>
   <button type="button" class="tb-btn" id="btn-theme" data-i18n-title="themeTitle" title="Trocar tema (Andreunix, claro, escuro)" aria-label="Tema: Andreunix">
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
     <span class="lbl" id="theme-label">Tema: Andreunix</span>
@@ -176,8 +184,8 @@
         <tr><th scope="row"><kbd>Ctrl+B</kbd></th><td data-i18n="sc_files">Mostrar ou ocultar arquivos</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+\</kbd></th><td data-i18n="sc_toc">Mostrar ou ocultar índice</td><td></td></tr>
         <tr><th scope="row"><kbd>Ctrl+D</kbd></th><td data-i18n="sc_fav">Favoritar arquivo</td><td></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+E</kbd></th><td data-i18n="sc_export">Exportar HTML</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
-        <tr><th scope="row"><kbd>Ctrl+P</kbd></th><td data-i18n="sc_print">Imprimir ou salvar em PDF</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+E</kbd></th><td data-i18n="sc_export">Exportar HTML</td><td></td></tr>
+        <tr><th scope="row"><kbd>Ctrl+P</kbd></th><td data-i18n="sc_print">Imprimir ou salvar em PDF</td><td></td></tr>
         <tr><th scope="row"><kbd>F5</kbd></th><td data-i18n="sc_present">Apresentação</td><td><span class="soon" data-i18n="soon">em breve</span></td></tr>
         <tr><th scope="row"><kbd>F1</kbd></th><td data-i18n="sc_help">Esta ajuda</td><td></td></tr>
       </tbody>

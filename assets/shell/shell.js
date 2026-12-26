@@ -85,7 +85,13 @@
       fontsNote: "Fontes de terceiros: Space Grotesk, Plus Jakarta Sans e JetBrains Mono, sob a licença SIL Open Font License (OFL).",
       langTitle: "Idioma",
       close: "Fechar",
-      toastBlocked: "Só arquivos Markdown e links da web abrem aqui"
+      toastBlocked: "Só arquivos Markdown e links da web abrem aqui",
+      exportLabel: "Exportar HTML",
+      exportTitle: "Exportar HTML (Ctrl+E)",
+      printLabel: "Imprimir / PDF",
+      printTitle: "Imprimir ou salvar em PDF (Ctrl+P)",
+      presentSoon: "Apresentação: em breve (F5).",
+      libsFail: "Não foi possível carregar o desenho de fórmulas e diagramas. O texto original continua visível."
     },
     en: {
       skip: "Skip to content",
@@ -167,7 +173,13 @@
       fontsNote: "Third-party fonts: Space Grotesk, Plus Jakarta Sans and JetBrains Mono, under the SIL Open Font License (OFL).",
       langTitle: "Language",
       close: "Close",
-      toastBlocked: "Only Markdown files and web links open here"
+      toastBlocked: "Only Markdown files and web links open here",
+      exportLabel: "Export HTML",
+      exportTitle: "Export HTML (Ctrl+E)",
+      printLabel: "Print / PDF",
+      printTitle: "Print or save as PDF (Ctrl+P)",
+      presentSoon: "Presentation: coming soon (F5).",
+      libsFail: "Could not load the formula and diagram engine. The original text stays visible."
     }
   };
 
@@ -196,6 +208,7 @@
   var welcomeEl = null;
   var dlg = null;
   var E = {};              // elementos da casca, preenchidos em init()
+  var libFailShown = false;  // o aviso de falha das libs (KaTeX/Mermaid) aparece uma vez por sessão
 
   function $(id) { return document.getElementById(id); }
 
@@ -307,6 +320,22 @@
     E.btnToc.disabled = welcome || !tocHasHeads();
     E.btnToc.setAttribute("aria-pressed", String(mqToc.matches ? tocDrawer : !!pf.tocOpen));
     E.btnTree.setAttribute("aria-pressed", String(!!pf.treeOpen));
+    E.btnExport.disabled = welcome;
+    E.btnPrint.disabled = welcome;
+  }
+
+  // ---------- Exportar e imprimir ----------
+  function exportDocument() {
+    if (!onWelcome()) cmd("export");   // o Rust abre o diálogo de salvar e responde com um aviso
+  }
+
+  // Antes do diálogo de impressão, app.js troca os diagramas escuros pelo tema claro (ver prepareForPrint).
+  function printDocument() {
+    if (onWelcome()) return;
+    var ready = window.mdview && typeof window.mdview.prepareForPrint === "function" ? window.mdview.prepareForPrint() : null;
+    Promise.resolve(ready).catch(function () { /* sem diagramas: imprime assim mesmo */ }).then(function () {
+      window.print();
+    });
   }
 
   // ---------- Abas ----------
@@ -829,13 +858,71 @@
     if (E.dropzone) E.dropzone.hidden = !on;
   }
 
+  // ---------- Bibliotecas opcionais (KaTeX e Mermaid) ----------
+  // Carregadas do próprio app (vendor/, servido pelo Rust), no máximo uma vez, e só quando um documento precisa.
+  var VENDOR = {
+    katexCss: "vendor/katex.min.css",
+    katexJs: "vendor/katex.min.js",
+    mermaidJs: "vendor/mermaid.min.js"
+  };
+  var libLoad = { katex: null, mermaid: null };   // Promise<boolean>, guardada: nunca carrega de novo
+
+  function addTag(tag, attrs) {
+    return new Promise(function (resolve, reject) {
+      var el = document.createElement(tag);
+      Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+      el.onload = function () { resolve(true); };
+      el.onerror = function () { reject(new Error("não carregou: " + (attrs.src || attrs.href))); };
+      document.head.appendChild(el);
+    });
+  }
+
+  function loadKatex() {
+    if (!libLoad.katex) {
+      libLoad.katex = Promise.all([
+        addTag("link", { rel: "stylesheet", href: VENDOR.katexCss }),
+        addTag("script", { src: VENDOR.katexJs })
+      ]).then(function () { return !!window.katex; }, function (err) {
+        console.error(err);
+        return false;
+      });
+    }
+    return libLoad.katex;
+  }
+
+  function loadMermaid() {
+    if (!libLoad.mermaid) {
+      libLoad.mermaid = addTag("script", { src: VENDOR.mermaidJs }).then(function () {
+        return !!window.mermaid;
+      }, function (err) {
+        console.error(err);
+        return false;
+      });
+    }
+    return libLoad.mermaid;
+  }
+
+  // Garante as libs pedidas. Nunca rejeita: sem a lib, app.js deixa o texto original no lugar.
+  function ensureLibs(need) {
+    var jobs = [];
+    if (need && need.math && !window.katex) jobs.push(loadKatex());
+    if (need && need.mermaid && !window.mermaid) jobs.push(loadMermaid());
+    return Promise.all(jobs).then(function (ok) {
+      if (ok.indexOf(false) >= 0 && !libFailShown) {
+        libFailShown = true;
+        toast(t("libsFail"));
+      }
+    });
+  }
+
   window.mdviewShell = {
     onState: onState,
     onDoc: onDoc,
     onSearch: onSearch,
     toast: toast,
     onBlockedLink: onBlockedLink,
-    dragState: dragState
+    dragState: dragState,
+    ensureLibs: ensureLibs
   };
 
   // ---------- Índice e árvore: alternar, fechar ----------
@@ -901,6 +988,14 @@
       openAbout();
       return;
     }
+    // F5 não recarrega a página (a apresentação chega depois). Ctrl+R, Ctrl+E e Ctrl+P são da casca, não do navegador.
+    if (e.key === "F5") {
+      e.preventDefault();
+      if (!dlg.open) toast(t("presentSoon"));
+      return;
+    }
+    var ck = (e.ctrlKey || e.metaKey) ? String(e.key).toLowerCase() : "";
+    if (ck === "r" || ck === "e" || ck === "p") e.preventDefault();
     if (dlg.open) return;   // com o Sobre aberto, os demais atalhos ficam quietos
 
     if (e.ctrlKey && e.key === "Tab" && !e.altKey && !e.metaKey) {
@@ -921,6 +1016,8 @@
       }
       else if (k === "d") { e.preventDefault(); toggleFav(); }
       else if (k === "b") { e.preventDefault(); toggleTree(); }
+      else if (k === "e") { exportDocument(); }
+      else if (k === "p") { printDocument(); }
       else if (e.key === "\\") { e.preventDefault(); toggleToc(); }
     }
   }
@@ -973,6 +1070,8 @@
 
     E.btnToc.addEventListener("click", toggleToc);
     E.btnTree.addEventListener("click", toggleTree);
+    E.btnExport.addEventListener("click", exportDocument);
+    E.btnPrint.addEventListener("click", printDocument);
     $("btn-theme").addEventListener("click", function () {
       var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
       cmd("setPref", { key: "theme", value: next });
@@ -1051,6 +1150,8 @@
     E.menu = $("recent-menu");
     E.btnToc = $("btn-toc");
     E.btnTree = $("btn-tree");
+    E.btnExport = $("btn-export");
+    E.btnPrint = $("btn-print");
     E.favList = $("fav-list");
     E.favEmpty = $("fav-empty");
     E.recentList = $("recent-list");
