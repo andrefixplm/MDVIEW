@@ -89,9 +89,9 @@ visualização).
 | rfd 0.17 | diálogo "Abrir arquivo" |
 | serde_json, percent-encoding | IPC e URLs |
 
-## Atualização de 2026-12-26 (ORDEM-011)
+## Atualização de 2026-12-26
 
 Substitui o que acima disser "uma janela por arquivo": o app usa uma janela única
 com abas. A casca é servida dos bytes embutidos em `http://mdview.localhost/_app/`,
 o estado pertence ao Rust (`%APPDATA%\MDView\estado.json`) e Mermaid/KaTeX vão
-embutidos no executável. Contrato e decisões em `ORDEM-011_PLANO.md`.
+embutidos no executável.

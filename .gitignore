@@ -3,3 +3,9 @@
 /dist/
 /installer/redist/
 /installer/Output/
+
+# documentos internos (ficam só na máquina local)
+/CLAUDE.md
+/DOCS/STATUS.md
+/DOCS/ORDEM-*.md
+/DOCS/evidencia/

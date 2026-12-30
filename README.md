@@ -2,7 +2,7 @@
 
 Visualizador rápido de arquivos Markdown para Windows, integrado ao Explorer. Feito em Rust, renderiza com o WebView2 e funciona offline.
 
-![MDView](DOCS/evidencia/ORDEM-011/oficial-1600x900.png)
+![MDView](branding/screenshot.png)
 
 **Versão 0.2.0:** abas, arrastar e soltar, favoritos e recentes, árvore de arquivos, índice, busca na pasta, exportar HTML, imprimir/PDF, diagramas Mermaid, fórmulas KaTeX e modo apresentação.
 

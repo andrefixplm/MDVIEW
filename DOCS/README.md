@@ -137,4 +137,4 @@ cargo test --workspace
 ```
 
 A verificação de janela usa `tools/prova-visual.mjs`; Explorer e instalador são
-conferidos à mão (ver `STATUS.md`).
+conferidos à mão.
